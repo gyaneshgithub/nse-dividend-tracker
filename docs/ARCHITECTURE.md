@@ -156,7 +156,8 @@ Key rules:
 - `yearTotals` is the per-share total for each year and is recomputed on write.
 - `week52High`/`week52Low` are the 52-week range from the latest successful
   price fetch. Missing or invalid values are stored as `null`; the UI derives
-  the drawdown from them and never invents a high.
+  the drawdown from them and never invents a high. The range is used as
+  reported by the source and is not adjusted for demergers.
 - `updatedAt` drives last-writer-wins merging for non-quarter fields.
 
 A payout record contains `ticker`, `name`, `date`, `year`, `quarter`,

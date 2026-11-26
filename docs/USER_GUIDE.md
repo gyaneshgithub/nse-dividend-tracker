@@ -135,6 +135,10 @@ drop from its 52-week high. Click the card to sort the table by that column
 always sort last. The high and low come embedded in the same stockanalysis.com
 fetch as the price, so refreshing a stock updates both.
 
+The high is reported by the source and is not adjusted for every corporate
+action. A demerger can therefore look like a large drop even though you did not
+lose that value — check the bonus/split alert before acting on a big number.
+
 **DPS CAGR** uses `(end ÷ start) ^ (1 ÷ years) − 1`, where `years` is the
 distance between the first and last year in the window. It uses up to five
 years ending at the selected year, ignores years with no payout, and shows `—`

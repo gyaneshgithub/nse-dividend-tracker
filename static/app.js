@@ -1031,7 +1031,13 @@ async function fetchDividends(ticker) {
     .map(d => ({ date: d.date, amount: Number(d.amount) || 0 }))
     .filter(d => d.date && d.amount > 0)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  return { name: json.name || ticker, price: json.price ?? null, dividends };
+  return {
+    name: json.name || ticker,
+    price: json.price ?? null,
+    week52High: json.week52High ?? null,
+    week52Low: json.week52Low ?? null,
+    dividends,
+  };
 }
 
 function stableValue(value) {
