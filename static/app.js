@@ -45,6 +45,9 @@ const el = {
   sumMonthly: document.getElementById('sum-monthly'),
   sumMonthlyLabel: document.getElementById('sum-monthly-label'),
   sumYield: document.getElementById('sum-yield'),
+  drawdownCard: document.getElementById('drawdown-card'),
+  sumDrawdown: document.getElementById('sum-drawdown'),
+  sumDrawdownTicker: document.getElementById('sum-drawdown-ticker'),
   tableHead: document.getElementById('table-head'),
   holdingsBody: document.getElementById('holdings-body'),
   addForm: document.getElementById('add-form'),
@@ -703,6 +706,8 @@ function normalizeHolding(h) {
   h.reconcile = h.reconcile || {};
   h.dividendAlerts = h.dividendAlerts || [];
   h.shares = Math.max(0, Number(h.shares) || 1);
+  h.week52High = Number(h.week52High) > 0 ? Number(h.week52High) : null;
+  h.week52Low = Number(h.week52Low) > 0 ? Number(h.week52Low) : null;
   const divs = [...(h.dividends || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // Do NOT invent quantities for missing quarters or new years. A
   // quarter is independent: if no value is stored for 2027-Q1, it stays
@@ -1001,6 +1006,14 @@ function yieldFor(h) {
   return (h.price && ttm > 0) ? (ttm / Number(h.price)) * 100 : null;
 }
 
+function drawdownFor(h) {
+  const high = Number(h.week52High);
+  const price = Number(h.price);
+  if (!(high > 0) || !(price > 0)) return null;
+  // A price after a fresh high can briefly exceed the stored high.
+  return price >= high ? 0 : ((high - price) / high) * 100;
+}
+
 // ---------- data fetch ----------
 async function fetchDividends(ticker) {
   const res = await fetch('/api/dividends?symbol=' + encodeURIComponent(ticker));
@@ -1053,6 +1066,8 @@ async function refreshTicker(ticker) {
     if (!holdingStillCurrent(ticker, holding)) return null;
     if (data.name && data.name !== holding.name) { holding.name = data.name; changed = true; }
     if (data.price !== holding.price) { holding.price = data.price; changed = true; }
+    if ((data.week52High ?? null) !== (holding.week52High ?? null)) { holding.week52High = data.week52High ?? null; changed = true; }
+    if ((data.week52Low ?? null) !== (holding.week52Low ?? null)) { holding.week52Low = data.week52Low ?? null; changed = true; }
     if (!sameJson(data.dividends, holding.dividends)) { holding.dividends = data.dividends; changed = true; }
     normalizeHolding(holding);
     // The add form's default quantity is applied only once, when the
@@ -1574,6 +1589,22 @@ function renderSummary() {
   el.sumMonthly.textContent = state.holdings.length && year !== 'all' && !isFyYear(year) ? fmtMoney(total / 12) : '—';
   const yields = state.holdings.map(yieldFor).filter(y => y !== null);
   el.sumYield.textContent = yields.length ? (yields.reduce((a, b) => a + b, 0) / yields.length).toFixed(2) + '%' : '—';
+
+  const drops = state.holdings
+    .map(h => ({ ticker: h.ticker, pct: drawdownFor(h) }))
+    .filter(row => row.pct !== null && row.pct > 0)
+    .sort((a, b) => b.pct - a.pct);
+  if (!state.holdings.length) {
+    el.sumDrawdown.textContent = '—';
+    el.sumDrawdownTicker.textContent = 'No holdings yet';
+  } else if (!drops.length) {
+    const known = state.holdings.some(h => drawdownFor(h) !== null);
+    el.sumDrawdown.textContent = '—';
+    el.sumDrawdownTicker.textContent = known ? 'All at 52W highs' : 'No price data yet';
+  } else {
+    el.sumDrawdown.textContent = '−' + drops[0].pct.toFixed(1) + '%';
+    el.sumDrawdownTicker.textContent = drops[0].ticker;
+  }
 }
 
 function actionsCell(h) {
@@ -1589,6 +1620,18 @@ function totalDividendCell(h, year) {
     : `Total dividend per share paid in ${year} = Q1 + Q2 + Q3 + Q4 — independent of quantity; Annual income multiplies it by your quarterly quantities`;
   if (!(total > 0)) return `<td class="num muted" title="${esc(title)}">—</td>`;
   return `<td class="num dividend-cell" title="${esc(title)}">${fmtMoney(total)}<span class="per-share">/sh</span></td>`;
+}
+
+function drawdownCell(h) {
+  const pct = drawdownFor(h);
+  if (pct === null) {
+    return `<td class="num muted" title="52-week high not loaded yet — refresh this stock">—</td>`;
+  }
+  if (pct <= 0) {
+    return `<td class="num drawdown-cell flat" title="Trading at its 52-week high (${esc(fmtMoney(h.week52High))})">0.0%</td>`;
+  }
+  const cls = pct >= 20 ? ' drawdown-cell deep' : ' drawdown-cell';
+  return `<td class="num${cls}" title="Current price ${esc(fmtMoney(h.price))} vs 52-week high ${esc(fmtMoney(h.week52High))} — down ${pct.toFixed(1)}%">−${pct.toFixed(1)}%</td>`;
 }
 
 function rowFor(h, year) {
@@ -1610,7 +1653,7 @@ function rowFor(h, year) {
   if (year === 'all' || isFyYear(year)) {
     return `<tr data-ticker="${esc(h.ticker)}">${stockCell}` +
            `<td class="num income-cell">${fmtMoney(incomeFor(h, year))}</td>` +
-           `${totalDividendCell(h, year)}${yieldCell}${actions}</tr>`;
+           `${totalDividendCell(h, year)}${yieldCell}${drawdownCell(h)}${actions}</tr>`;
   }
 
   const qtyCells = [1, 2, 3, 4].map(q => {
@@ -1630,7 +1673,7 @@ function rowFor(h, year) {
 
   return `<tr data-ticker="${esc(h.ticker)}">${stockCell}${qtyCells}` +
          `<td class="num income-cell">${fmtMoney(incomeFor(h, year))}</td>` +
-         `${totalDividendCell(h, year)}${growthCells}${yieldCell}${actions}</tr>`;
+         `${totalDividendCell(h, year)}${growthCells}${yieldCell}${drawdownCell(h)}${actions}</tr>`;
 }
 
 function defaultSortDir(key) {
@@ -1664,6 +1707,10 @@ function sortHoldings(holdings, year) {
     if (key === 'totalDividend') return totalDividendFor(h, year);
     if (key === 'yield') {
       const value = yieldFor(h);
+      return (value === null || Number.isNaN(Number(value))) ? null : Number(value);
+    }
+    if (key === 'drawdown') {
+      const value = drawdownFor(h);
       return (value === null || Number.isNaN(Number(value))) ? null : Number(value);
     }
     if (key === 'dpsYoy') {
@@ -1707,6 +1754,7 @@ function renderTable() {
       sortHeader(fyView ? 'FY income' : 'Total income', 'income', { num: true, title: fyView ? 'Dividends received in the selected financial year' : 'Total dividends received across all years' }) +
       sortHeader('Total dividend', 'totalDividend', { num: true, title: fyView ? 'Total dividend per share paid in this financial year' : 'Total dividend per share across all recorded years = Q1+Q2+Q3+Q4 for each year' }) +
       sortHeader('Yield', 'yield', { num: true, title: 'Trailing 12-month dividend per share ÷ current price' }) +
+      sortHeader('From 52W high', 'drawdown', { num: true, title: 'How far the current price is below its 52-week high — largest drop first' }) +
       '<th></th>'
     : sortHeader('Stock', 'stock', { title: 'Stock symbol and company name' }) +
       sortHeader('Q1', 'q1', { num: true, title: 'Quantity held in January–March; edit to change this quarter\'s income' }) +
@@ -1718,6 +1766,7 @@ function renderTable() {
       sortHeader('DPS YoY', 'dpsYoy', { num: true, title: 'Change in total dividend per share vs the previous year' }) +
       sortHeader('DPS CAGR', 'dpsCagr', { num: true, title: 'Compound growth of dividend per share (up to 5 years)' }) +
       sortHeader('Yield', 'yield', { num: true, title: 'Trailing 12-month dividend per share ÷ current price' }) +
+      sortHeader('From 52W high', 'drawdown', { num: true, title: 'How far the current price is below its 52-week high — largest drop first' }) +
       '<th></th>';
 
   const empty = !state.holdings.length;
@@ -1725,7 +1774,7 @@ function renderTable() {
   el.tableWrap.hidden = empty;
   el.scrollHint.hidden = empty;
   if (empty) {
-    el.holdingsBody.innerHTML = `<tr><td colspan="${all ? 5 : 11}" class="empty-cell">No stocks yet — add NSE tickers above (e.g. RELIANCE, TCS, HDFCBANK).</td></tr>`;
+    el.holdingsBody.innerHTML = `<tr><td colspan="${all ? 6 : 12}" class="empty-cell">No stocks yet — add NSE tickers above (e.g. RELIANCE, TCS, HDFCBANK).</td></tr>`;
     return;
   }
   el.holdingsBody.innerHTML = sortHoldings(state.holdings, year).map(h => rowFor(h, year)).join('');
@@ -2766,6 +2815,19 @@ el.tableHead.addEventListener('keydown', e => {
   if (!th) return;
   e.preventDefault();
   toggleSort(th.dataset.sort);
+});
+
+function sortByDrawdown() {
+  state.sortKey = 'drawdown';
+  state.sortDir = 'desc';
+  renderTable();
+}
+
+el.drawdownCard.addEventListener('click', sortByDrawdown);
+el.drawdownCard.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  sortByDrawdown();
 });
 
 let clearSnapshot = null;

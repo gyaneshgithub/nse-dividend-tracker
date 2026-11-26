@@ -283,6 +283,15 @@ def _normalize_quarter_times(raw):
     return out
 
 
+def _optional_positive_float(value):
+    """Parse a price-like field; blank, invalid and non-positive become None."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 def normalize_holding(raw):
     if not isinstance(raw, dict):
         raise ValueError("Holding must be a JSON object")
@@ -308,6 +317,8 @@ def normalize_holding(raw):
         "dividends": dividends,
         "yearTotals": _year_totals(dividends),
         "price": price,
+        "week52High": _optional_positive_float(raw.get("week52High")),
+        "week52Low": _optional_positive_float(raw.get("week52Low")),
         "status": str(raw.get("status") or "ok")[:20],
         "lastError": str(raw.get("lastError") or "")[:500] or None,
         "lastFetched": str(raw.get("lastFetched") or "")[:40] or None,
@@ -596,6 +607,8 @@ def _holding_metadata(h):
         "name": h["name"],
         "shares": int(h["shares"]),
         "price": float(h["price"]) if h["price"] is not None else 0.0,
+        "week52_high": float(h["week52High"]) if h.get("week52High") is not None else 0.0,
+        "week52_low": float(h["week52Low"]) if h.get("week52Low") is not None else 0.0,
         "status": h["status"],
         "last_fetched": h["lastFetched"] or "",
         "last_error": h["lastError"] or "",
@@ -804,6 +817,8 @@ def _holding_from_metadata(meta):
         "dividends": dividends,
         "yearTotals": _year_totals(dividends),
         "price": float(meta["price"]) if meta.get("price") else None,
+        "week52High": float(meta["week52_high"]) if meta.get("week52_high") else None,
+        "week52Low": float(meta["week52_low"]) if meta.get("week52_low") else None,
         "status": meta.get("status") or "ok",
         "lastError": meta.get("last_error") or None,
         "lastFetched": meta.get("last_fetched") or None,

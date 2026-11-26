@@ -29,6 +29,10 @@ are included in this repository.*
 - **Safe year reset** — the 🧹 **Reset year…** dialog shows the impact (affected
   stocks, non-zero quarter cells, income that disappears), requires typing the
   year to confirm, and offers a 20-second Undo. Other years are untouched.
+- **52-week drawdown** — a sortable **From 52W high** column and a **Worst 52W
+  drop** dashboard card show which holding has fallen furthest from its
+  52-week high. The high comes from the same quote fetch as the price, so no
+  extra request is made.
 - **Small-screen friendly** — the table scrolls horizontally with a sticky
   header and pinned stock column, and controls reflow for narrow layouts.
 - **Quarterly quantities** so income follows the shares you actually held in

@@ -46,6 +46,11 @@
       <div class="stat-card" id="projection-card" title="Select a specific year to project next year's income from its quarterly quantities and total dividends."><div class="label">Next year income (base)</div><div class="value purple" id="sum-projected">—</div><div class="delta" id="sum-projected-delta">Select a year</div><div class="scenario-row" id="projection-scenarios" hidden></div><div class="projection-timing" id="projection-timing" hidden></div></div>
       <div class="stat-card" title="Average monthly dividend income for the selected year — annual income divided by 12. Actual payouts arrive when dividends are paid."><div class="label" id="sum-monthly-label">Monthly income</div><div class="value blue" id="sum-monthly">—</div></div>
       <div class="stat-card" title="Average trailing 12-month dividend yield across stocks with a known price"><div class="label">Avg. yield (TTM)</div><div class="value green" id="sum-yield">—</div></div>
+      <div class="stat-card clickable" id="drawdown-card" role="button" tabindex="0" title="Biggest fall from the 52-week high among stocks with price data. Click to sort the table by this column.">
+        <div class="label">Worst 52W drop</div>
+        <div class="value red" id="sum-drawdown">—</div>
+        <div class="delta" id="sum-drawdown-ticker">No price data yet</div>
+      </div>
     </section>
 
     <form class="add-form" id="add-form">

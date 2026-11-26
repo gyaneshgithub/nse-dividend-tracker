@@ -65,6 +65,7 @@ def _fetch_html(symbol, page="dividend"):
 def parse_dividends(symbol, html):
     name = _parse_name_from_title(html, symbol)
     price = _extract_price(html)
+    week52_high, week52_low = _extract_week52(html)
 
     annual = None
     annual_match = re.search(r'annual:"([0-9.,]+)\s*INR"', html)
@@ -94,7 +95,23 @@ def parse_dividends(symbol, html):
     if not dividends:
         raise LookupError("No dividend data found for this ticker")
 
-    return _dividend_payload(symbol, name, price, annual, yield_pct, dividends)
+    return _dividend_payload(
+        symbol, name, price, annual, yield_pct, dividends, week52_high, week52_low
+    )
+
+
+def _extract_week52(html):
+    """52-week high and low from the embedded quote JSON.
+
+    The dividend page carries the same quote object as the overview page, so
+    ``h52:1611.8,l52:1152.2`` arrives without a second request.
+    """
+
+    def value(field):
+        match = re.search(rf'(?:^|[,{{\s])["\']?{field}["\']?\s*:\s*([0-9.]+)', html)
+        return float(match.group(1)) if match else None
+
+    return value("h52"), value("l52")
 
 
 def _extract_price(html):
@@ -121,7 +138,9 @@ def _parse_name_from_title(html, symbol):
     return name
 
 
-def _dividend_payload(symbol, name, price, annual, yield_pct, dividends):
+def _dividend_payload(
+    symbol, name, price, annual, yield_pct, dividends, week52_high=None, week52_low=None
+):
     return {
         "symbol": symbol,
         "name": name,
@@ -129,6 +148,8 @@ def _dividend_payload(symbol, name, price, annual, yield_pct, dividends):
         "currency": "INR",
         "annualDividend": annual,
         "yieldPct": yield_pct,
+        "week52High": week52_high,
+        "week52Low": week52_low,
         "dividends": dividends,
         "source": "stockanalysis.com (NSE)",
     }
@@ -138,10 +159,13 @@ def parse_quote_without_dividends(symbol, html):
     """Listed stock with no dividend history page (e.g. DELHIVERY)."""
     name = _parse_name_from_title(html, symbol)
     price = _extract_price(html)
+    week52_high, week52_low = _extract_week52(html)
     flagged = 'dividend:"n/a"' in html or "dividendTable:null" in html
     if not flagged and price is None:
         raise LookupError("No dividend data found for this ticker")
-    return _dividend_payload(symbol, name, price, None, None, [])
+    return _dividend_payload(
+        symbol, name, price, None, None, [], week52_high, week52_low
+    )
 
 
 def get_dividends(symbol):

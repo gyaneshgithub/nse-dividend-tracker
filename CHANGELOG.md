@@ -6,6 +6,11 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **52-week drawdown.** A sortable **From 52W high** column and a **Worst 52W
+  drop** dashboard card show which holding has fallen furthest from its
+  52-week high. `market.parse_dividends` now reads the `h52`/`l52` values
+  already present in the quote JSON, holdings persist `week52High`/`week52Low`,
+  and no extra upstream request is made. Unknown highs sort last.
 - **Bonus and split alerts.** A dismissible dashboard notice and a read-only
   list of upcoming NSE bonus issues and share splits for tracked holdings,
   with ex-date, days away and ratio. New `corporate.py`, `GET

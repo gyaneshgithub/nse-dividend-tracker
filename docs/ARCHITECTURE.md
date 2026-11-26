@@ -86,8 +86,8 @@ Each module owns its routes and the storage calls they need.
 ### `market.py`
 
 - Fetches the NSE dividend page from stockanalysis.com.
-- Parses the company name, price, annual dividend, yield, and dividend history
-  from the page's embedded JSON.
+- Parses the company name, price, annual dividend, yield, dividend history, and
+  the 52-week high/low (`h52`/`l52` in the embedded quote JSON) from the page.
 - Caches successful responses in memory for `DIVIDEND_CACHE_TTL` seconds
   (default six hours).
 - Raises `LookupError` when no dividend history exists, `ValueError` for an
@@ -137,6 +137,8 @@ A holding:
   "dividends": [{"date": "2026-05-01", "amount": 2.5}],
   "yearTotals": {"2026": 2.5},
   "price": 1500.0,
+  "week52High": 1611.8,
+  "week52Low": 1152.2,
   "status": "ok",
   "lastError": null,
   "lastFetched": "2026-05-02T08:00:00+00:00",
@@ -152,6 +154,9 @@ Key rules:
   different quarters both survive a merge.
 - `dividends` is the full per-share history returned by the upstream source.
 - `yearTotals` is the per-share total for each year and is recomputed on write.
+- `week52High`/`week52Low` are the 52-week range from the latest successful
+  price fetch. Missing or invalid values are stored as `null`; the UI derives
+  the drawdown from them and never invents a high.
 - `updatedAt` drives last-writer-wins merging for non-quarter fields.
 
 A payout record contains `ticker`, `name`, `date`, `year`, `quarter`,

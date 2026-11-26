@@ -34,6 +34,30 @@ def test_normalize_holding_builds_year_totals(db):
     assert normalized["quarters"] == {"2026-Q1": 10}
     assert normalized["yearTotals"] == {"2025": 1.5, "2026": 2.5}
     assert normalized["status"] == "ok"
+    assert normalized["week52High"] is None
+    assert normalized["week52Low"] is None
+
+
+def test_normalize_holding_keeps_valid_week52_and_drops_junk(db):
+    normalized = db.normalize_holding(holding(week52High="1611.8", week52Low=1152))
+    assert normalized["week52High"] == 1611.8
+    assert normalized["week52Low"] == 1152.0
+
+    junk = db.normalize_holding(holding(week52High="high", week52Low=-5))
+    assert junk["week52High"] is None
+    assert junk["week52Low"] is None
+
+
+def test_week52_range_round_trips_through_storage(db):
+    db.save_holding(holding(week52High=1611.8, week52Low=1152.2))
+    loaded = db.load_holdings()[0]
+    assert loaded["week52High"] == 1611.8
+    assert loaded["week52Low"] == 1152.2
+
+    db.save_holding(holding(week52High=None, week52Low=None, updatedAt=future()))
+    cleared = db.load_holdings()[0]
+    assert cleared["week52High"] is None
+    assert cleared["week52Low"] is None
 
 
 def test_save_load_delete_and_tombstone(db):

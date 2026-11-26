@@ -11,7 +11,7 @@ HTML = """
 <head><title>Reliance Industries (NSE:RELIANCE) Dividend History</title></head>
 <body>
 <script>
-quote:{c:-2.5,s:1,p:1164.9,dp:0.2},
+quote:{c:-2.5,s:1,p:1164.9,dp:0.2,h52:1611.8,l52:1152.2},
 annual:"6.000 INR",
 yield:"1.23%",
 history:[
@@ -37,6 +37,8 @@ def test_parse_dividends_extracts_company_and_history():
     assert payload["symbol"] == "RELIANCE"
     assert payload["name"] == "Reliance Industries"
     assert payload["price"] == 1164.9
+    assert payload["week52High"] == 1611.8
+    assert payload["week52Low"] == 1152.2
     assert payload["annualDividend"] == 6.0
     assert payload["yieldPct"] == 1.23
     assert payload["currency"] == "INR"
@@ -79,7 +81,7 @@ def test_get_dividends_rejects_invalid_symbol():
 def test_get_dividends_uses_overview_when_dividend_page_missing(monkeypatch):
     overview = """
     <html><head><title>Delhivery (NSE:DELHIVERY) Stock Price</title></head>
-    <body><script>dividend:"n/a",dividendTable:null,"p":428.5,quote:{p:428.5}</script></body></html>
+    <body><script>dividend:"n/a",dividendTable:null,"p":428.5,quote:{p:428.5},h52:512.0,l52:380.25</script></body></html>
     """
 
     def fake_fetch(symbol, page="dividend"):
@@ -94,6 +96,8 @@ def test_get_dividends_uses_overview_when_dividend_page_missing(monkeypatch):
     assert payload["symbol"] == "DELHIVERY"
     assert payload["name"] == "Delhivery"
     assert payload["price"] == 428.5
+    assert payload["week52High"] == 512.0
+    assert payload["week52Low"] == 380.25
     assert payload["dividends"] == []
 
 

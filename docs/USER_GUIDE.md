@@ -127,6 +127,13 @@ A **calendar year** shows the editable quarter columns:
 | **DPS YoY** | Change in total dividend per share versus the previous year. Shows `—` when either year has no payout. |
 | **DPS CAGR** | Compound annual growth of dividend per share over up to the last five years. |
 | **Yield (TTM)** | Trailing 12-month dividend per share ÷ current price. |
+| **From 52W high** | How far the current price is below its 52-week high. `0.0%` means it is at the high; `—` means the high has not been fetched yet. |
+
+The **Worst 52W drop** card above the table shows the holding with the largest
+drop from its 52-week high. Click the card to sort the table by that column
+(largest drop first); click the column heading again to reverse. Unknown highs
+always sort last. The high and low come embedded in the same stockanalysis.com
+fetch as the price, so refreshing a stock updates both.
 
 **DPS CAGR** uses `(end ÷ start) ^ (1 ÷ years) − 1`, where `years` is the
 distance between the first and last year in the window. It uses up to five
@@ -144,12 +151,14 @@ while the *Growth* projection caps CAGR at ±15% (see
 | **Total income** (all years) | Dividends across all recorded years. |
 | **FY income** (financial year) | Dividends whose payout date falls in that April–March window. |
 | **Total dividend** | Per-share total for the same period. |
+| **Yield (TTM)** | Same trailing 12-month yield as the calendar view. |
+| **From 52W high** | Same 52-week drawdown as the calendar view. |
 
 ## Sort the table
 
 Click any column heading to sort; click again to reverse. Stock, income, total
-dividend, yield, and quarter quantities are sortable. Unknown yields always
-sort last.
+dividend, yield, 52-week drawdown, and quarter quantities are sortable. Unknown
+yields and unknown 52-week highs always sort last.
 
 ## Refresh data
 
