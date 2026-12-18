@@ -18,6 +18,7 @@
         <label class="year-label">Year
           <select id="year-filter" title="Filter the table and income by year. The new calendar year appears automatically on 1 January."></select>
         </label>
+        <button type="button" class="secondary" id="holdings-export" title="Download the holdings table below as a CSV file for Excel (same year and sort as on screen)">⬇ Excel</button>
         <button id="clear-year" class="danger" title="Reset saved quarter quantities for the selected year. Opens a confirmation with the impact, requires typing the year, and offers a 20-second undo.">🧹 Reset year…</button>
         <button id="import-btn" title="Bulk-load quarterly quantities from a spreadsheet. Rows whose stock is already in the tracker are skipped.">📥 Import</button>
         <button id="analysis-btn" title="Open portfolio analysis powered by local ChromaDB">📊 Analysis</button>
@@ -123,6 +124,13 @@
     </section>
 
     <p class="scroll-hint" id="scroll-hint" hidden>Swipe sideways to see all quarters · tap a quantity to edit it.</p>
+    <p class="value-signals-legend" id="value-signals-legend" hidden></p>
+    <p class="pe-benchmark-legend" id="pe-benchmark-legend" hidden></p>
+
+    <div class="table-toolbar" id="table-toolbar">
+      <button type="button" class="secondary" id="holdings-export-toolbar" title="Download the holdings table as a CSV file for Excel (same year and sort as on screen)">⬇ Download for Excel</button>
+      <span class="table-toolbar-hint">CSV opens in Excel · uses the year filter and current column sort</span>
+    </div>
 
     <div class="table-wrap" id="table-wrap">
       <table>

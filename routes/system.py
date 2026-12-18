@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import db
+import sector_pe
 from flask import Blueprint, jsonify
 
 from .common import storage_error, storage_info
@@ -21,3 +22,14 @@ def api_storage():
         return jsonify(db.storage_info())
     except Exception as exc:
         return storage_error(exc)
+
+
+@bp.get("/api/sector-benchmarks")
+def api_sector_benchmarks():
+    """Read-only view of the manually maintained sector P/E JSON file."""
+    return jsonify(
+        {
+            "ok": True,
+            "benchmarks": sector_pe.file_info(),
+        }
+    )

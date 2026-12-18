@@ -1,6 +1,8 @@
 /* Dividend Tracker dashboard behaviour. Static asset, vanilla JS, no build step. */
 const LS_HOLDINGS = 'dividendTracker.holdings.v1';
 const LS_SYNCED = 'dividendTracker.synced.v1';
+const DRAWDOWN_VALUE_MIN_PCT = 15;
+const PE_OWN_MEDIAN_MIN = 5;
 
 let state = { holdings: [], year: null, historyTicker: null, analysisOpen: false, analysisYear: null, insightOpen: false, insightYear: null, insightTab: 'overview', insightData: null, coachOpen: false, coachYear: null, coachData: null, sortKey: null, sortDir: 'asc', summaryProjections: null, summaryAnalysis: null, summaryForecast: null, importPlan: null, reconcileTicker: null, reconcileYear: null, reconcileComputed: null };
 let summaryProjectionToken = 0;
@@ -65,6 +67,8 @@ const el = {
   emptyState: document.getElementById('empty-state'),
   tableWrap: document.getElementById('table-wrap'),
   scrollHint: document.getElementById('scroll-hint'),
+  valueSignalsLegend: document.getElementById('value-signals-legend'),
+  peBenchmarkLegend: document.getElementById('pe-benchmark-legend'),
   importBtn: document.getElementById('import-btn'),
   importModal: document.getElementById('import-modal'),
   importClose: document.getElementById('import-close'),
@@ -91,6 +95,8 @@ const el = {
   analysisCalendar: document.getElementById('analysis-calendar'),
   analysisAgentPanel: document.getElementById('analysis-agent-panel'),
   refreshAllBtn: document.getElementById('refresh-all'),
+  holdingsExport: document.getElementById('holdings-export'),
+  holdingsExportToolbar: document.getElementById('holdings-export-toolbar'),
   historyModal: document.getElementById('history-modal'),
   historyTitle: document.getElementById('history-title'),
   historySub: document.getElementById('history-sub'),
@@ -494,6 +500,37 @@ function scheduleSync(h) {
   }, 450);
 }
 
+const UPSTREAM_MERGE_KEYS = [
+  'price', 'week52High', 'week52Low', 'pe', 'forwardPe', 'eps', 'sector', 'industry',
+  'sectorPe', 'sectorBenchmarkIndex', 'sectorBenchmarkAsOf', 'lastFetched',
+  'status', 'lastError', 'lastErrorHint', 'lastErrorCode',
+];
+
+function mergeUpstreamFields(a, b) {
+  const at = timeValue(a.lastFetched);
+  const bt = timeValue(b.lastFetched);
+  const fresher = bt > at ? b : (at > bt ? a : null);
+  const first = fresher || a;
+  const second = fresher ? (fresher === a ? b : a) : b;
+  const out = {};
+  for (const key of UPSTREAM_MERGE_KEYS) {
+    for (const src of [first, second]) {
+      const v = src[key];
+      if (v !== undefined && v !== null && v !== '') {
+        out[key] = v;
+        break;
+      }
+    }
+  }
+  const phA = a.priceHistory || [];
+  const phB = b.priceHistory || [];
+  out.priceHistory = phA.length >= phB.length ? phA : phB;
+  const peA = a.peHistory || [];
+  const peB = b.peHistory || [];
+  out.peHistory = peA.length >= peB.length ? peA : peB;
+  return out;
+}
+
 function mergeHoldings(local, remote, knownRemote) {
   const map = new Map();
   for (const h of remote) {
@@ -555,11 +592,37 @@ function mergeHoldings(local, remote, knownRemote) {
       quarters,
       quarterUpdatedAt,
       dividends: (winner.dividends && winner.dividends.length) ? winner.dividends : (loser.dividends || []),
+      ...mergeUpstreamFields(h, r),
     };
     merged.yearTotals = computeYearTotals(merged.dividends);
     map.set(h.ticker, merged);
   }
   return [...map.values()].sort((a, b) => a.ticker.localeCompare(b.ticker));
+}
+
+function holdingsNeedFundamentalsBackfill() {
+  const refreshed = state.holdings.filter(h => h.status === 'ok' && h.lastFetched);
+  if (!refreshed.length) return false;
+  return refreshed.some(h => !(Number(h.pe) > 0));
+}
+
+async function backfillMissingPe() {
+  const tickers = state.holdings
+    .filter(h => h.status === 'ok' && h.lastFetched && !(Number(h.pe) > 0))
+    .map(h => h.ticker);
+  if (!tickers.length) return [];
+  for (const ticker of tickers) {
+    await refreshTicker(ticker);
+  }
+  render();
+  return tickers;
+}
+
+function pushMergedSaves(candidates) {
+  return Promise.all(candidates.map(h => {
+    const merged = getHolding(h.ticker);
+    return merged ? dbSaveHolding(merged, true) : Promise.resolve();
+  }));
 }
 
 function localChangesToPush(local, remote, knownRemote) {
@@ -601,7 +664,7 @@ function applyRemote(remote, revision) {
   render();
   lastRevision = revision;
   setDbStatus('saved', 'DB: synced', 'Synced with local ChromaDB (revision ' + revision + ')');
-  for (const h of push) dbSaveHolding(h, true);
+  pushMergedSaves(push);
   if (state.analysisOpen) loadAnalysis();
   if (state.insightOpen) loadInsight();
 }
@@ -708,6 +771,11 @@ function normalizeHolding(h) {
   h.shares = Math.max(0, Number(h.shares) || 1);
   h.week52High = Number(h.week52High) > 0 ? Number(h.week52High) : null;
   h.week52Low = Number(h.week52Low) > 0 ? Number(h.week52Low) : null;
+  h.pe = Number(h.pe) > 0 ? Number(h.pe) : null;
+  h.forwardPe = Number(h.forwardPe) > 0 ? Number(h.forwardPe) : null;
+  h.eps = Number(h.eps) > 0 ? Number(h.eps) : null;
+  h.sectorPe = Number(h.sectorPe) > 0 ? Number(h.sectorPe) : null;
+  h.peHistory = Array.isArray(h.peHistory) ? h.peHistory : [];
   const divs = [...(h.dividends || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // Do NOT invent quantities for missing quarters or new years. A
   // quarter is independent: if no value is stored for 2027-Q1, it stays
@@ -1006,6 +1074,132 @@ function yieldFor(h) {
   return (h.price && ttm > 0) ? (ttm / Number(h.price)) * 100 : null;
 }
 
+function yieldAtHighFor(h) {
+  const ttm = ttmPerShare(h);
+  const high = Number(h.week52High);
+  return (high > 0 && ttm > 0) ? (ttm / high) * 100 : null;
+}
+
+function drawdownYieldHint(h) {
+  const yNow = yieldFor(h);
+  const yHigh = yieldAtHighFor(h);
+  if (yNow === null || yHigh === null || yNow <= yHigh + 0.05) return '';
+  return ` TTM yield ${yNow.toFixed(2)}% now vs ${yHigh.toFixed(2)}% at the 52W high price.`;
+}
+
+function dpsCutSignalClient(h) {
+  const totals = h.yearTotals || computeYearTotals(h.dividends || []);
+  const years = Object.keys(totals)
+    .map(y => parseInt(y, 10))
+    .filter(y => !Number.isNaN(y) && Number(totals[y]) > 0)
+    .sort((a, b) => a - b);
+  if (years.length >= 2) {
+    const latest = years[years.length - 1];
+    const start = Math.max(years[0], latest - 4);
+    const window = years.filter(y => y >= start);
+    for (let i = 1; i < window.length; i += 1) {
+      const prev = Number(totals[window[i - 1]]);
+      const cur = Number(totals[window[i]]);
+      if (prev > 0 && cur < prev * 0.85) return true;
+    }
+  }
+  return (h.dividendAlerts || []).some(a => !a.dismissed && a.type === 'dps-change');
+}
+
+/** Matches Briefing `deep-drawdown-stable-dps` / `drawdown-dividend-risk` (descriptive, not advice). */
+function dividendValueSignal(h) {
+  if (String(h.status || 'ok') !== 'ok') return null;
+  const drop = drawdownFor(h);
+  if (drop === null || drop < DRAWDOWN_VALUE_MIN_PCT) return null;
+  if (dpsCutSignalClient(h)) return 'caution';
+  return 'value';
+}
+
+function valueSignalTitle(h) {
+  const signal = dividendValueSignal(h);
+  const drop = drawdownFor(h);
+  if (signal === 'value' && drop !== null) {
+    return (
+      `${h.ticker} is ${drop.toFixed(1)}% below its 52-week high with no recent dividend cut in your data — often a higher TTM entry yield vs the 52W high price.${drawdownYieldHint(h)} Descriptive only; not a buy recommendation.`
+    );
+  }
+  if (signal === 'caution' && drop !== null) {
+    return (
+      `${h.ticker} is ${drop.toFixed(1)}% below its 52-week high and shows a dividend cut or DPS change in your data — review income safety in Insight before adding size.`
+    );
+  }
+  return 'No value signal for this row.';
+}
+
+function peMedianFromHistory(h) {
+  const values = (h.peHistory || []).map(row => Number(row.pe)).filter(v => v > 0);
+  if (values.length < PE_OWN_MEDIAN_MIN) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function peVsSectorPct(h) {
+  if (!(h.pe > 0) || !(h.sectorPe > 0)) return null;
+  return ((h.pe - h.sectorPe) / h.sectorPe) * 100;
+}
+
+function peValuationLabel(h) {
+  const parts = [];
+  const pe = Number(h.pe);
+  const sectorPe = Number(h.sectorPe);
+  if (pe > 0 && sectorPe > 0) {
+    const ratio = pe / sectorPe;
+    if (ratio <= 0.9) parts.push('Below sector P/E');
+    else if (ratio >= 1.1) parts.push('Above sector P/E');
+    else parts.push('Near sector P/E');
+  }
+  const median = peMedianFromHistory(h);
+  if (pe > 0 && median) {
+    if (pe <= median * 0.95) parts.push('Below own median');
+    else if (pe >= median * 1.05) parts.push('Above own median');
+  }
+  return parts.length ? parts.join(' · ') : null;
+}
+
+function sectorPeTooltip(h) {
+  if (!(h.sectorPe > 0)) return 'Sector benchmark P/E comes from data/sector_pe_benchmarks.json (updated manually). Refresh the stock to load sector from the web.';
+  const idx = h.sectorBenchmarkIndex || h.sector || 'Sector';
+  const asOf = h.sectorBenchmarkAsOf ? ` Benchmark file: ${h.sectorBenchmarkAsOf}.` : '';
+  return `${idx} benchmark P/E ${h.sectorPe.toFixed(1)} vs stock ${h.pe ? h.pe.toFixed(1) : '—'}.${asOf} Descriptive only.`;
+}
+
+function peCell(h) {
+  if (!(h.pe > 0)) {
+    return '<td class="num muted" title="Trailing P/E not loaded — refresh this stock">—</td>';
+  }
+  const fwd = h.forwardPe > 0 ? ` Forward P/E ${h.forwardPe.toFixed(1)}.` : '';
+  const eps = h.eps > 0 ? ` EPS ${h.eps.toFixed(2)}.` : '';
+  const sec = h.sector ? ` Sector: ${h.sector}.` : '';
+  return `<td class="num pe-cell" title="Trailing P/E ${h.pe.toFixed(2)}.${fwd}${eps}${sec}">${h.pe.toFixed(1)}</td>`;
+}
+
+function peVsSectorCell(h) {
+  const pct = peVsSectorPct(h);
+  if (pct === null) {
+    return '<td class="num muted" title="Needs stock P/E and a matching sector in data/sector_pe_benchmarks.json">—</td>';
+  }
+  const sign = pct >= 0 ? '+' : '';
+  const cls = pct <= -10 ? ' pe-discount' : (pct >= 10 ? ' pe-premium' : '');
+  return `<td class="num${cls}" title="${esc(sectorPeTooltip(h))}">${sign}${pct.toFixed(1)}%</td>`;
+}
+
+function peValuationCell(h) {
+  const label = peValuationLabel(h);
+  if (!label) {
+    return '<td class="num muted valuation-pe-cell" title="Labels appear when P/E and sector benchmark exist; own-median needs five refresh snapshots">—</td>';
+  }
+  const tone = label.includes('Below sector') || label.includes('Below own median') ? 'value' : (
+    label.includes('Above') ? 'caution' : 'neutral'
+  );
+  return `<td class="num valuation-pe-cell"><span class="signal-badge ${tone}" title="${esc(sectorPeTooltip(h))}">${esc(label)}</span></td>`;
+}
+
 function drawdownFor(h) {
   const high = Number(h.week52High);
   const price = Number(h.price);
@@ -1036,6 +1230,11 @@ async function fetchDividends(ticker) {
     price: json.price ?? null,
     week52High: json.week52High ?? null,
     week52Low: json.week52Low ?? null,
+    pe: json.pe ?? null,
+    forwardPe: json.forwardPe ?? null,
+    eps: json.eps ?? null,
+    sector: json.sector ?? null,
+    industry: json.industry ?? null,
     dividends,
   };
 }
@@ -1074,7 +1273,13 @@ async function refreshTicker(ticker) {
     if (data.price !== holding.price) { holding.price = data.price; changed = true; }
     if ((data.week52High ?? null) !== (holding.week52High ?? null)) { holding.week52High = data.week52High ?? null; changed = true; }
     if ((data.week52Low ?? null) !== (holding.week52Low ?? null)) { holding.week52Low = data.week52Low ?? null; changed = true; }
+    if ((data.pe ?? null) !== (holding.pe ?? null)) { holding.pe = data.pe ?? null; changed = true; }
+    if ((data.forwardPe ?? null) !== (holding.forwardPe ?? null)) { holding.forwardPe = data.forwardPe ?? null; changed = true; }
+    if ((data.eps ?? null) !== (holding.eps ?? null)) { holding.eps = data.eps ?? null; changed = true; }
+    if ((data.sector ?? null) !== (holding.sector ?? null)) { holding.sector = data.sector ?? null; changed = true; }
+    if ((data.industry ?? null) !== (holding.industry ?? null)) { holding.industry = data.industry ?? null; changed = true; }
     if (!sameJson(data.dividends, holding.dividends)) { holding.dividends = data.dividends; changed = true; }
+    if (data.pe != null && holding.pe == null) changed = true;
     normalizeHolding(holding);
     // The add form's default quantity is applied only once, when the
     // stock is first added. Future quarters (for example 2027) are never
@@ -1093,10 +1298,9 @@ async function refreshTicker(ticker) {
     holding.lastError = null;
     holding.lastErrorHint = null;
     holding.lastErrorCode = null;
-    if (changed) {
-      holding.lastFetched = new Date().toISOString();
-      touch(holding);
-    }
+    holding.lastFetched = new Date().toISOString();
+    touch(holding);
+    changed = true;
     result = { ticker, ok: true };
   } catch (e) {
     if (!holdingStillCurrent(ticker, holding)) return null;
@@ -1608,8 +1812,28 @@ function renderSummary() {
     el.sumDrawdown.textContent = '—';
     el.sumDrawdownTicker.textContent = known ? 'All at 52W highs' : 'No price data yet';
   } else {
-    el.sumDrawdown.textContent = '−' + drops[0].pct.toFixed(1) + '%';
-    el.sumDrawdownTicker.textContent = drops[0].ticker;
+    const worst = drops[0];
+    const worstH = state.holdings.find(x => x.ticker === worst.ticker);
+    el.sumDrawdown.textContent = '−' + worst.pct.toFixed(1) + '%';
+    let worstLine = worst.ticker + (worstH ? drawdownYieldHint(worstH) : '');
+    if (worstH && dividendValueSignal(worstH) === 'value') worstLine = worst.ticker + ' · Value' + (worstH ? drawdownYieldHint(worstH) : '');
+    el.sumDrawdownTicker.textContent = worstLine;
+  }
+
+  const valueCount = state.holdings.filter(h => dividendValueSignal(h) === 'value').length;
+  const cautionCount = state.holdings.filter(h => dividendValueSignal(h) === 'caution').length;
+  if (el.valueSignalsLegend) {
+    if (!state.holdings.length) {
+      el.valueSignalsLegend.hidden = true;
+    } else {
+      el.valueSignalsLegend.hidden = false;
+      const parts = [];
+      if (valueCount) parts.push(`${valueCount} Value (green): ≥${DRAWDOWN_VALUE_MIN_PCT}% below 52W high, steady DPS in your data`);
+      if (cautionCount) parts.push(`${cautionCount} Check (red): big drawdown plus dividend cut or DPS change`);
+      el.valueSignalsLegend.textContent = parts.length
+        ? parts.join(' · ') + '. Badges are descriptive, not buy recommendations.'
+        : 'Value column: green Value when price is well below its 52W high and dividends look steady in your data (refresh stocks to load highs).';
+    }
   }
 }
 
@@ -1628,24 +1852,44 @@ function totalDividendCell(h, year) {
   return `<td class="num dividend-cell" title="${esc(title)}">${fmtMoney(total)}<span class="per-share">/sh</span></td>`;
 }
 
+function valueSignalCell(h) {
+  const signal = dividendValueSignal(h);
+  if (!signal) {
+    return '<td class="num muted value-signal-cell" title="No signal — refresh for 52W data, or price is not far enough below the high, or dividends look risky">—</td>';
+  }
+  if (signal === 'value') {
+    return `<td class="num value-signal-cell"><span class="signal-badge value" title="${esc(valueSignalTitle(h))}">Value</span></td>`;
+  }
+  return `<td class="num value-signal-cell"><span class="signal-badge caution" title="${esc(valueSignalTitle(h))}">Check</span></td>`;
+}
+
 function drawdownCell(h) {
   const pct = drawdownFor(h);
+  const yieldHint = drawdownYieldHint(h);
   if (pct === null) {
     return `<td class="num muted" title="52-week high not loaded yet — refresh this stock">—</td>`;
   }
   if (pct <= 0) {
-    return `<td class="num drawdown-cell flat" title="Trading at its 52-week high (${esc(fmtMoney(h.week52High))})">0.0%</td>`;
+    const y = yieldFor(h);
+    const yTitle = y !== null ? ` TTM yield ${y.toFixed(2)}%.` : '';
+    return `<td class="num drawdown-cell flat" title="Trading at its 52-week high (${esc(fmtMoney(h.week52High))}).${esc(yTitle)}">0.0%</td>`;
   }
   const cls = pct >= 20 ? ' drawdown-cell deep' : ' drawdown-cell';
-  return `<td class="num${cls}" title="Current price ${esc(fmtMoney(h.price))} vs 52-week high ${esc(fmtMoney(h.week52High))} — down ${pct.toFixed(1)}%">−${pct.toFixed(1)}%</td>`;
+  return `<td class="num${cls}" title="Current price ${esc(fmtMoney(h.price))} vs 52-week high ${esc(fmtMoney(h.week52High))} — down ${pct.toFixed(1)}%.${esc(yieldHint)}">−${pct.toFixed(1)}%</td>`;
 }
 
 function rowFor(h, year) {
+  const valueSignal = dividendValueSignal(h);
   const dot = `<span class="dot ${h.status}" title="${esc(statusTitle(h))}"></span>`;
   const errorFlag = h.status === 'error'
     ? `<span class="row-error" title="${esc(statusTitle(h))}" aria-label="Dividend refresh failed">⚠</span>`
     : '';
-  const stockCell = `<td><div class="stock-cell">${dot}<span class="ticker-badge" title="${esc(h.ticker)} — ${esc(h.name)}">${esc(h.ticker)}</span><span class="stock-name" title="${esc(h.name)}">${esc(h.name)}</span>${errorFlag}</div></td>`;
+  const inlineValue = valueSignal === 'value'
+    ? `<span class="signal-badge value signal-inline" title="${esc(valueSignalTitle(h))}">Value</span>`
+    : (valueSignal === 'caution'
+      ? `<span class="signal-badge caution signal-inline" title="${esc(valueSignalTitle(h))}">Check</span>`
+      : '');
+  const stockCell = `<td><div class="stock-cell">${dot}<span class="ticker-badge" title="${esc(h.ticker)} — ${esc(h.name)}">${esc(h.ticker)}</span>${inlineValue}<span class="stock-name" title="${esc(h.name)}">${esc(h.name)}</span>${errorFlag}</div></td>`;
   const actions = `<td class="num">${actionsCell(h)}</td>`;
   const yieldCell = `<td class="num yield-cell" title="Trailing 12-month dividend per share ÷ current price">${fmtPct(yieldFor(h))}</td>`;
   const growthRow = growthForTicker(h.ticker);
@@ -1657,9 +1901,9 @@ function rowFor(h, year) {
     `<td class="num" title="5-year dividend per share CAGR">${dpsSparkline(dpsTrendFor(h))}${cagr === null ? '—' : cagr.toFixed(1) + '%'}</td>`;
 
   if (year === 'all' || isFyYear(year)) {
-    return `<tr data-ticker="${esc(h.ticker)}">${stockCell}` +
+    return `<tr data-ticker="${esc(h.ticker)}" data-value-signal="${esc(valueSignal || '')}">${stockCell}` +
            `<td class="num income-cell">${fmtMoney(incomeFor(h, year))}</td>` +
-           `${totalDividendCell(h, year)}${yieldCell}${drawdownCell(h)}${actions}</tr>`;
+           `${totalDividendCell(h, year)}${yieldCell}${peCell(h)}${peVsSectorCell(h)}${peValuationCell(h)}${valueSignalCell(h)}${drawdownCell(h)}${actions}</tr>`;
   }
 
   const qtyCells = [1, 2, 3, 4].map(q => {
@@ -1677,9 +1921,9 @@ function rowFor(h, year) {
            `${hint}</td>`;
   }).join('');
 
-  return `<tr data-ticker="${esc(h.ticker)}">${stockCell}${qtyCells}` +
+  return `<tr data-ticker="${esc(h.ticker)}" data-value-signal="${esc(valueSignal || '')}">${stockCell}${qtyCells}` +
          `<td class="num income-cell">${fmtMoney(incomeFor(h, year))}</td>` +
-         `${totalDividendCell(h, year)}${growthCells}${yieldCell}${drawdownCell(h)}${actions}</tr>`;
+         `${totalDividendCell(h, year)}${growthCells}${yieldCell}${peCell(h)}${peVsSectorCell(h)}${peValuationCell(h)}${valueSignalCell(h)}${drawdownCell(h)}${actions}</tr>`;
 }
 
 function defaultSortDir(key) {
@@ -1717,6 +1961,20 @@ function sortHoldings(holdings, year) {
     }
     if (key === 'drawdown') {
       const value = drawdownFor(h);
+      return (value === null || Number.isNaN(Number(value))) ? null : Number(value);
+    }
+    if (key === 'valueSignal') {
+      const signal = dividendValueSignal(h);
+      if (signal === 'value') return 2;
+      if (signal === 'caution') return 1;
+      return null;
+    }
+    if (key === 'pe') {
+      const value = h.pe;
+      return (value === null || Number.isNaN(Number(value))) ? null : Number(value);
+    }
+    if (key === 'peVsSector') {
+      const value = peVsSectorPct(h);
       return (value === null || Number.isNaN(Number(value))) ? null : Number(value);
     }
     if (key === 'dpsYoy') {
@@ -1760,6 +2018,10 @@ function renderTable() {
       sortHeader(fyView ? 'FY income' : 'Total income', 'income', { num: true, title: fyView ? 'Dividends received in the selected financial year' : 'Total dividends received across all years' }) +
       sortHeader('Total dividend', 'totalDividend', { num: true, title: fyView ? 'Total dividend per share paid in this financial year' : 'Total dividend per share across all recorded years = Q1+Q2+Q3+Q4 for each year' }) +
       sortHeader('Yield', 'yield', { num: true, title: 'Trailing 12-month dividend per share ÷ current price' }) +
+      sortHeader('P/E', 'pe', { num: true, title: 'Trailing price/earnings from the last refresh' }) +
+      sortHeader('vs sector', 'peVsSector', { num: true, title: 'Stock P/E vs manually maintained sector benchmark (negative = lower P/E than sector)' }) +
+      '<th class="num" title="Descriptive labels vs sector benchmark and your own refresh median — not fair value or buy advice">Valuation</th>' +
+      sortHeader('Value', 'valueSignal', { num: true, title: 'Green Value = deep fall from 52W high with steady dividends in your data; Check = drawdown plus cut or DPS change' }) +
       sortHeader('From 52W high', 'drawdown', { num: true, title: 'How far the current price is below its 52-week high — largest drop first' }) +
       '<th></th>'
     : sortHeader('Stock', 'stock', { title: 'Stock symbol and company name' }) +
@@ -1772,6 +2034,10 @@ function renderTable() {
       sortHeader('DPS YoY', 'dpsYoy', { num: true, title: 'Change in total dividend per share vs the previous year' }) +
       sortHeader('DPS CAGR', 'dpsCagr', { num: true, title: 'Compound growth of dividend per share (up to 5 years)' }) +
       sortHeader('Yield', 'yield', { num: true, title: 'Trailing 12-month dividend per share ÷ current price' }) +
+      sortHeader('P/E', 'pe', { num: true, title: 'Trailing price/earnings from the last refresh' }) +
+      sortHeader('vs sector', 'peVsSector', { num: true, title: 'Stock P/E vs manually maintained sector benchmark (negative = lower P/E than sector)' }) +
+      '<th class="num" title="Descriptive labels vs sector benchmark and your own refresh median — not fair value or buy advice">Valuation</th>' +
+      sortHeader('Value', 'valueSignal', { num: true, title: 'Green Value = deep fall from 52W high with steady dividends in your data; Check = drawdown plus cut or DPS change' }) +
       sortHeader('From 52W high', 'drawdown', { num: true, title: 'How far the current price is below its 52-week high — largest drop first' }) +
       '<th></th>';
 
@@ -1780,7 +2046,7 @@ function renderTable() {
   el.tableWrap.hidden = empty;
   el.scrollHint.hidden = empty;
   if (empty) {
-    el.holdingsBody.innerHTML = `<tr><td colspan="${all ? 6 : 12}" class="empty-cell">No stocks yet — add NSE tickers above (e.g. RELIANCE, TCS, HDFCBANK).</td></tr>`;
+    el.holdingsBody.innerHTML = `<tr><td colspan="${all ? 10 : 16}" class="empty-cell">No stocks yet — add NSE tickers above (e.g. RELIANCE, TCS, HDFCBANK).</td></tr>`;
     return;
   }
   el.holdingsBody.innerHTML = sortHoldings(state.holdings, year).map(h => rowFor(h, year)).join('');
@@ -2282,7 +2548,9 @@ function insightHoldings(data) {
   if (!rows.length) {
     return '<div class="insight-empty">No holdings yet. Add stocks to see per-holding scores.</div>';
   }
+  const holdingByTicker = new Map(state.holdings.map(h => [h.ticker, h]));
   const body = rows.map(row => {
+    const h = holdingByTicker.get(row.ticker) || {};
     const flags = [];
     if (row.cuts && row.cuts.length) {
       flags.push(`<span class="insight-flag cut" title="Dividend cut in ${row.cuts.map(cut => cut.year).join(', ')}">cut</span>`);
@@ -2305,6 +2573,7 @@ function insightHoldings(data) {
       <td class="num">${insightNum(row.stability, 1)}</td>
       <td class="num">${row.cagrPct === null ? '—' : insightNum(row.cagrPct, 2) + '%'}</td>
       <td class="num">${row.streak}</td>
+      ${peCell(h)}${peVsSectorCell(h)}${peValuationCell(h)}${valueSignalCell(h)}${drawdownCell(h)}
       <td>${flags.join(' ') || '<span style="color:#8e8e93">—</span>'}</td>
     </tr>`;
   }).join('');
@@ -2319,14 +2588,20 @@ function insightHoldings(data) {
         <th class="num">Stability</th>
         <th class="num">CAGR</th>
         <th class="num" title="Consecutive years with a payout">Streak</th>
+        <th class="num" title="Trailing P/E after refresh">P/E</th>
+        <th class="num" title="Stock P/E vs sector benchmark in data/sector_pe_benchmarks.json">vs sector</th>
+        <th title="Below/above sector and own median P/E (descriptive)">Valuation</th>
+        <th title="Deep fall from 52W high with steady dividends vs cut/DPS risk">Value</th>
+        <th class="num" title="Distance below the stored 52-week high">From 52W high</th>
         <th>Flags</th>
       </tr></thead>
       <tbody>${body}</tbody>
     </table>
   </div>
   <div class="insight-deferred">
-    Scores combine dividend stability, payment streak and growth. Holdings marked
-    <em>short history</em> have fewer than three recorded years, so their stability is less reliable.
+    Scores combine dividend stability, payment streak and growth. P/E, valuation, Value, and 52-week
+    drawdown use the same columns as the main holdings table — refresh stocks if those cells are blank.
+    Holdings marked <em>short history</em> have fewer than three recorded years, so their stability is less reliable.
   </div>`;
 }
 
@@ -2511,6 +2786,21 @@ function runExport(year) {
     return;
   }
   window.location.href = '/api/export?year=' + encodeURIComponent(y);
+}
+
+function holdingsExportYearParam(year) {
+  if (year === null || year === undefined) return 'all';
+  return String(year);
+}
+
+function downloadHoldingsExcel() {
+  const year = holdingsExportYearParam(state.year);
+  const params = new URLSearchParams({ year });
+  if (state.sortKey) {
+    params.set('sort', state.sortKey);
+    params.set('dir', state.sortDir || 'asc');
+  }
+  window.location.href = '/api/export/holdings?' + params.toString();
 }
 
 function downloadCalendarIcs() {
@@ -3002,6 +3292,8 @@ el.emptyState.addEventListener('click', e => {
 });
 
 el.refreshAllBtn.addEventListener('click', refreshAll);
+if (el.holdingsExport) el.holdingsExport.addEventListener('click', downloadHoldingsExcel);
+if (el.holdingsExportToolbar) el.holdingsExportToolbar.addEventListener('click', downloadHoldingsExcel);
 
 el.errorDismiss.addEventListener('click', hideFetchError);
 el.errorRetry.addEventListener('click', retryFailedFetch);
@@ -3376,6 +3668,22 @@ window.addEventListener('storage', e => {
   if (e.key === LS_HOLDINGS) schedulePoll(50);
 });
 
+async function loadPeBenchmarkLegend() {
+  if (!el.peBenchmarkLegend) return;
+  try {
+    const res = await fetch('/api/sector-benchmarks', { cache: 'no-store' });
+    const json = await res.json();
+    const info = json.benchmarks || {};
+    const date = info.updatedAt || 'unknown';
+    el.peBenchmarkLegend.hidden = false;
+    el.peBenchmarkLegend.textContent =
+      `Sector P/E benchmarks are maintained manually in data/sector_pe_benchmarks.json (file date ${date}). ` +
+      'Refresh each stock to load trailing P/E from the web. Valuation labels compare to that file and your own refresh history — not fair value or buy advice.';
+  } catch (e) {
+    el.peBenchmarkLegend.hidden = true;
+  }
+}
+
 // ---------- init ----------
 async function init() {
   const local = loadHoldings().map(normalizeHolding);
@@ -3410,7 +3718,7 @@ async function init() {
   // window wrote while this page was loading.
   const push = localChangesToPush(local, initialRemote, knownRemote);
   if (push.length) {
-    await Promise.all(push.map(h => dbSaveHolding(h, true)));
+    await pushMergedSaves(push);
   }
   syncReady = true;
   await pollNow();
@@ -3419,7 +3727,18 @@ async function init() {
   }
 
   startPolling();
-  refreshAll();
+  loadPeBenchmarkLegend();
+  if (holdingsNeedFundamentalsBackfill()) {
+    const pending = await backfillMissingPe();
+    if (pending.length && holdingsNeedFundamentalsBackfill()) {
+      showFormMessage(
+        'P/E is still empty after refresh. Restart the tracker server (python run.py), hard-reload this page, then Refresh All once.',
+        'error'
+      );
+    }
+  } else {
+    refreshAll();
+  }
   loadCorporateActions(false);
 }
 init();

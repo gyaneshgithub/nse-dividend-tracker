@@ -59,7 +59,7 @@ Each module owns its routes and the storage calls they need.
 - `analysis.py` — `/api/analysis`, `/api/insight` and `/api/search`.
 - `corporate.py` — `/api/corporate-actions`; upcoming bonus and split actions
   from NSE, with tracked holdings flagged.
-- `system.py` — `/api/health` and `/api/storage`.
+- `system.py` — `/api/health`, `/api/storage`, and `/api/sector-benchmarks`.
 - `common.py` — shared storage-status and storage-error helpers.
 
 ### `db.py`
@@ -139,6 +139,14 @@ A holding:
   "price": 1500.0,
   "week52High": 1611.8,
   "week52Low": 1152.2,
+  "pe": 20.65,
+  "forwardPe": 16.38,
+  "eps": 60.68,
+  "sector": "Energy",
+  "industry": "Oil & Gas Refining & Marketing",
+  "sectorPe": 13.5,
+  "sectorBenchmarkIndex": "Nifty Energy",
+  "sectorBenchmarkAsOf": "2026-11-30",
   "status": "ok",
   "lastError": null,
   "lastFetched": "2026-05-02T08:00:00+00:00",
@@ -158,6 +166,10 @@ Key rules:
   price fetch. Missing or invalid values are stored as `null`; the UI derives
   the drawdown from them and never invents a high. The range is used as
   reported by the source and is not adjusted for demergers.
+- `pe`/`forwardPe`/`eps`/`sector`/`industry` come from the same stockanalysis.com
+  fetch as dividends. `sectorPe` is stamped from the manually maintained file
+  `data/sector_pe_benchmarks.json` (`sector_pe.py`) on every save. `peHistory`
+  appends on refresh (cap 64) for median comparisons in the UI.
 - `updatedAt` drives last-writer-wins merging for non-quarter fields.
 
 A payout record contains `ticker`, `name`, `date`, `year`, `quarter`,
@@ -301,6 +313,7 @@ call them; most only emit tasks or exports.
 | Refresh diff | `agent` + `db` | After save, detect new/changed payouts → `dividendAlerts`, coach `new-payout` / `dps-change` |
 | Income attribution | `agent` + `db` | Calendar-year YoY income driver per ticker → `income-attribution` tasks |
 | Cashflow stress | `agent` + `forecast` | 12-month base vs conservative gap and −10% qty/DPS shock → `cashflow-stress` tasks |
+| Drawdown entry | `agent` + `insight` | ≥15% below stored 52W high → `deep-drawdown-stable-dps` or `drawdown-dividend-risk` (`open-insight`) |
 | Dividend compounder | `agent` + `insight` | Streak + positive DPS CAGR, no recent cuts → `dividend-compounder` tasks (`open-insight`) |
 | Autofill | `forecast` | Blank quarters from prior year → `apply-autofill` tasks |
 
@@ -377,6 +390,7 @@ distance-derived score.
 | `GET` | `/api/corporate-actions?days=60` | Upcoming bonus/split actions; `held` flags tracked stocks |
 | `GET` | `/api/search?q=...` | Semantic payout search |
 | `GET` | `/api/storage` | ChromaDB status |
+| `GET` | `/api/sector-benchmarks` | Manual sector P/E file metadata |
 
 Unknown `/api/*` routes return JSON 404s so the browser never receives an HTML
 error page.

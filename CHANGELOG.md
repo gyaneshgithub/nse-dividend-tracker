@@ -6,6 +6,21 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **P/E vs sector (MVP).** Refresh loads trailing P/E, forward P/E, EPS, and sector
+  from stockanalysis.com. Sector benchmarks come from manually edited
+  `data/sector_pe_benchmarks.json` (no network). Dashboard columns: **P/E**,
+  **vs sector**, and descriptive **Valuation** labels; `peHistory` grows on each
+  refresh for “own median” labels after five snapshots. `GET /api/sector-benchmarks`
+  shows the benchmark file date.
+- **Value column on the dashboard.** Green **Value** and red **Check** badges
+  (beside the ticker and in a **Value** column) flag holdings well below their
+  52-week high with steady vs risky dividend history — aligned with Briefing
+  drawdown tasks, not a buy recommendation.
+- **Drawdown entry briefing.** Briefing adds `deep-drawdown-stable-dps` (P2) and
+  `drawdown-dividend-risk` (P1) when a holding is ≥15% below its stored 52-week
+  high (`COACH_DRAWDOWN_MIN_PCT`). Messages may compare TTM yield now vs at the
+  52W high. Coach ruleset v8. Dashboard tooltips and the Worst 52W card show the
+  same yield comparison when relevant.
 - **52-week drawdown.** A sortable **From 52W high** column and a **Worst 52W
   drop** dashboard card show which holding has fallen furthest from its
   52-week high. `market.parse_dividends` now reads the `h52`/`l52` values

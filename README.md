@@ -29,6 +29,12 @@ are included in this repository.*
 - **Safe year reset** — the 🧹 **Reset year…** dialog shows the impact (affected
   stocks, non-zero quarter cells, income that disappears), requires typing the
   year to confirm, and offers a 20-second Undo. Other years are untouched.
+- **P/E vs sector** — trailing P/E from refresh, compared to **manually maintained**
+  sector benchmarks in `data/sector_pe_benchmarks.json`, with descriptive valuation
+  labels (not fair value or buy advice).
+- **Value signals** — green **Value** / red **Check** badges when price is well
+  below its 52-week high and dividend history looks steady vs risky (descriptive,
+  not a buy rating).
 - **52-week drawdown** — a sortable **From 52W high** column and a **Worst 52W
   drop** dashboard card show which holding has fallen furthest from its
   52-week high. The high comes from the same quote fetch as the price, so no

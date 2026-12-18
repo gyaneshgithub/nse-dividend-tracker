@@ -46,6 +46,16 @@ def test_save_load_delete_flow(client):
     response = client.get("/api/portfolio")
     assert [h["ticker"] for h in response.get_json()["holdings"]] == ["INFY"]
 
+
+def test_portfolio_returns_trailing_pe(client):
+    payload = holding(pe=20.65, sector="Technology", lastFetched="2026-03-01T00:00:00+00:00")
+    client.put("/api/portfolio/INFY", json=payload)
+    response = client.get("/api/portfolio")
+    saved = response.get_json()["holdings"][0]
+    assert saved["pe"] == 20.65
+    assert saved["sector"] == "Technology"
+    assert '"pe"' in response.data.decode()
+
     response = client.get("/api/analysis?year=2026")
     payload = response.get_json()
     assert payload["totalIncome"] == 30.0
@@ -212,6 +222,14 @@ def test_search_and_storage_endpoints(client):
     storage = client.get("/api/storage").get_json()
     assert storage["backend"] == "chromadb"
     assert storage["holdings"] == 1
+
+
+def test_sector_benchmarks_endpoint(client):
+    response = client.get("/api/sector-benchmarks")
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["ok"] is True
+    assert "updatedAt" in body["benchmarks"]
 
 
 def test_unknown_api_route_returns_json_404(client):

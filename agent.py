@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
 
 import db
 import insight
 from insight import _holding_insight
+from sector_pe import classify_pe_vs_sector
 from market import SYMBOL_RE
 
 RECONCILE_TOLERANCE_ABS = 50.0
@@ -31,6 +33,8 @@ COMPOUNDER_MIN_YEARS = 4
 COMPOUNDER_MIN_CAGR_PCT = 0.0
 COMPOUNDER_UNDERWEIGHT_SHARE_PCT = 15.0
 MAX_COMPOUNDER_TASKS = 5
+DRAWDOWN_MIN_PCT = float(os.environ.get("COACH_DRAWDOWN_MIN_PCT", "15") or "15")
+MAX_DRAWDOWN_TASKS = 5
 
 _DOMINANT_LABELS = {
     "quantity": "share quantities",
@@ -405,6 +409,279 @@ def export_csv(year) -> str:
     return buf.getvalue()
 
 
+PE_OWN_MEDIAN_MIN = 5
+
+
+def _pe_median_from_history(holding):
+    values = []
+    for item in holding.get("peHistory") or []:
+        try:
+            value = float(item.get("pe"))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            values.append(value)
+    if len(values) < PE_OWN_MEDIAN_MIN:
+        return None
+    values.sort()
+    mid = len(values) // 2
+    if len(values) % 2:
+        return values[mid]
+    return (values[mid - 1] + values[mid]) / 2.0
+
+
+def _pe_valuation_label(holding) -> str:
+    parts = []
+    try:
+        pe = float(holding.get("pe"))
+        sector_pe = float(holding.get("sectorPe"))
+    except (TypeError, ValueError):
+        pe = sector_pe = 0.0
+    if pe > 0 and sector_pe > 0:
+        tag = classify_pe_vs_sector(pe, sector_pe)
+        if tag == "below_sector":
+            parts.append("Below sector P/E")
+        elif tag == "above_sector":
+            parts.append("Above sector P/E")
+        elif tag == "near_sector":
+            parts.append("Near sector P/E")
+    median = _pe_median_from_history(holding)
+    if pe > 0 and median:
+        if pe <= median * 0.95:
+            parts.append("Below own median")
+        elif pe >= median * 1.05:
+            parts.append("Above own median")
+    return " · ".join(parts)
+
+
+def _pe_vs_sector_pct(holding):
+    try:
+        pe = float(holding.get("pe"))
+        sector_pe = float(holding.get("sectorPe"))
+    except (TypeError, ValueError):
+        return None
+    if pe <= 0 or sector_pe <= 0:
+        return None
+    return round((pe - sector_pe) / sector_pe * 100, 2)
+
+
+def _value_signal_label(holding, insight_year) -> str:
+    if str(holding.get("status") or "ok") != "ok":
+        return ""
+    drop = drawdown_pct(holding)
+    if drop is None or drop < DRAWDOWN_MIN_PCT:
+        return ""
+    if _dps_cut_signal(holding, insight_year):
+        return "Check"
+    return "Value"
+
+
+def _total_dividend_for_period(holding, period) -> float:
+    dividends = holding.get("dividends") or []
+    if period["mode"] == "all":
+        return round(sum(float(d.get("amount") or 0) for d in dividends), 4)
+    if period["mode"] == "calendar":
+        year = period["calendarYear"]
+        totals = holding.get("yearTotals") or {}
+        if str(year) in totals:
+            return round(float(totals[str(year)] or 0), 4)
+        return round(
+            sum(
+                float(d.get("amount") or 0)
+                for d in dividends
+                if str(d.get("date") or "")[:4] == str(year)
+            ),
+            4,
+        )
+    if period["mode"] == "fy":
+        start = period["fyStart"]
+        return round(
+            sum(
+                float(d.get("amount") or 0)
+                for d in dividends
+                if db._date_in_fy(str(d.get("date") or ""), start)
+            ),
+            4,
+        )
+    return 0.0
+
+
+def _quarter_dps(holding, year: int, quarter: int) -> float:
+    key = f"{year}-Q{quarter}"
+    total = 0.0
+    for dividend in holding.get("dividends") or []:
+        date = str(dividend.get("date") or "")
+        if db.quarter_key(date) == key:
+            total += float(dividend.get("amount") or 0)
+    return round(total, 4) if total > 0 else 0.0
+
+
+def _csv_cell(value):
+    if value is None or value == "":
+        return ""
+    return value
+
+
+def _sort_holdings_for_export(holdings, period, sort_key, sort_dir):
+    if not sort_key:
+        return sorted(holdings, key=lambda h: h.get("ticker") or "")
+
+    insight_year = period["calendarYear"] if period["mode"] == "calendar" else None
+    reverse = str(sort_dir or "asc").lower() == "desc"
+
+    def value_for(holding):
+        key = str(sort_key)
+        if key == "stock":
+            return holding.get("ticker") or ""
+        if key == "income":
+            return db.holding_income_for_period(holding, period)
+        if key == "totalDividend":
+            return _total_dividend_for_period(holding, period)
+        if key == "yield":
+            return db._yield_pct(holding) or -1
+        if key == "pe":
+            try:
+                return float(holding.get("pe") or 0)
+            except (TypeError, ValueError):
+                return -1
+        if key == "peVsSector":
+            return _pe_vs_sector_pct(holding) or -999
+        if key == "drawdown":
+            return drawdown_pct(holding) if drawdown_pct(holding) is not None else -1
+        if key == "valueSignal":
+            signal = _value_signal_label(holding, insight_year)
+            if signal == "Value":
+                return 2
+            if signal == "Check":
+                return 1
+            return 0
+        if key == "dpsYoy" and insight_year is not None:
+            return db._dps_yoy_pct(holding, insight_year) or -999
+        if key == "dpsCagr" and insight_year is not None:
+            return db._dps_cagr_pct(holding, insight_year) or -999
+        if key in ("q1", "q2", "q3", "q4") and insight_year is not None:
+            qkey = f"{insight_year}-Q{key[1]}"
+            qty = (holding.get("quarters") or {}).get(qkey)
+            return int(qty) if qty not in (None, "") else -1
+        return holding.get("ticker") or ""
+
+    return sorted(holdings, key=value_for, reverse=reverse)
+
+
+def holdings_table_csv(year="all", sort_key=None, sort_dir="asc") -> str:
+    """CSV matching the main holdings table (opens in Excel). UTF-8 with BOM."""
+    period = db._parse_analysis_period(year)
+    holdings = db.load_holdings()
+    holdings = _sort_holdings_for_export(holdings, period, sort_key, sort_dir)
+    insight_year = period["calendarYear"] if period["mode"] == "calendar" else None
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    period_label = period.get("label") or "all"
+    compact = period["mode"] in ("all", "fy")
+    if compact:
+        writer.writerow(
+            [
+                "period",
+                "ticker",
+                "name",
+                "income_inr",
+                "total_dividend_per_share_inr",
+                "yield_pct",
+                "trailing_pe",
+                "pe_vs_sector_pct",
+                "valuation_labels",
+                "value_signal",
+                "drawdown_from_52w_high_pct",
+                "price_inr",
+                "sector",
+                "status",
+            ]
+        )
+    else:
+        writer.writerow(
+            [
+                "period",
+                "ticker",
+                "name",
+                "Q1_qty",
+                "Q2_qty",
+                "Q3_qty",
+                "Q4_qty",
+                "Q1_dps_inr_per_share",
+                "Q2_dps_inr_per_share",
+                "Q3_dps_inr_per_share",
+                "Q4_dps_inr_per_share",
+                "annual_income_inr",
+                "total_dividend_per_share_inr",
+                "dps_yoy_pct",
+                "dps_cagr_pct",
+                "yield_pct",
+                "trailing_pe",
+                "pe_vs_sector_pct",
+                "valuation_labels",
+                "value_signal",
+                "drawdown_from_52w_high_pct",
+                "price_inr",
+                "sector",
+                "status",
+            ]
+        )
+
+    for holding in holdings:
+        income = db.holding_income_for_period(holding, period)
+        total_dps = _total_dividend_for_period(holding, period)
+        yield_pct = db._yield_pct(holding)
+        drop = drawdown_pct(holding)
+        base = [
+            period_label,
+            holding.get("ticker"),
+            holding.get("name") or holding.get("ticker"),
+        ]
+        if compact:
+            writer.writerow(
+                base
+                + [
+                    _csv_cell(income),
+                    _csv_cell(total_dps),
+                    _csv_cell(yield_pct),
+                    _csv_cell(holding.get("pe")),
+                    _csv_cell(_pe_vs_sector_pct(holding)),
+                    _pe_valuation_label(holding),
+                    _value_signal_label(holding, insight_year),
+                    _csv_cell(round(drop, 2) if drop is not None else ""),
+                    _csv_cell(holding.get("price")),
+                    _csv_cell(holding.get("sector")),
+                    _csv_cell(holding.get("status") or "ok"),
+                ]
+            )
+        else:
+            year = period["calendarYear"]
+            quarters = holding.get("quarters") or {}
+            qtys = [quarters.get(f"{year}-Q{q}", "") for q in range(1, 5)]
+            qdps = [_quarter_dps(holding, year, q) for q in range(1, 5)]
+            writer.writerow(
+                base
+                + qtys
+                + [_csv_cell(v if v else "") for v in qdps]
+                + [
+                    _csv_cell(income),
+                    _csv_cell(total_dps),
+                    _csv_cell(db._dps_yoy_pct(holding, year)),
+                    _csv_cell(db._dps_cagr_pct(holding, year)),
+                    _csv_cell(yield_pct),
+                    _csv_cell(holding.get("pe")),
+                    _csv_cell(_pe_vs_sector_pct(holding)),
+                    _pe_valuation_label(holding),
+                    _value_signal_label(holding, year),
+                    _csv_cell(round(drop, 2) if drop is not None else ""),
+                    _csv_cell(holding.get("price")),
+                    _csv_cell(holding.get("sector")),
+                    _csv_cell(holding.get("status") or "ok"),
+                ]
+            )
+    return "\ufeff" + buf.getvalue()
+
+
 def tax_playbook(year: str = "fy:2025") -> dict:
     key = period_storage_key(year) or "fy:2025"
     if not str(key).startswith("fy:"):
@@ -751,6 +1028,132 @@ def income_attribution_tasks(holdings, year_value, analysis: dict | None = None)
                         "context": {"dominant": dominant, "delta": total_delta, "scope": "portfolio"},
                     }
                 )
+    return tasks
+
+
+def drawdown_pct(holding) -> float | None:
+    """Percent below the stored 52-week high, or 0 at/above the high."""
+    try:
+        high = float(holding.get("week52High"))
+        price = float(holding.get("price"))
+    except (TypeError, ValueError):
+        return None
+    if high <= 0 or price <= 0:
+        return None
+    if price >= high:
+        return 0.0
+    return (high - price) / high * 100.0
+
+
+def _yield_at_52w_high(holding) -> float | None:
+    """TTM dividend yield if price were still at the stored 52-week high."""
+    try:
+        high = float(holding.get("week52High"))
+    except (TypeError, ValueError):
+        return None
+    if high <= 0:
+        return None
+    cutoff = (datetime.now(timezone.utc).date() - timedelta(days=365)).isoformat()
+    ttm = sum(
+        float(d.get("amount") or 0)
+        for d in holding.get("dividends") or []
+        if str(d.get("date") or "") >= cutoff
+    )
+    if ttm <= 0:
+        return None
+    return round(ttm / high * 100.0, 2)
+
+
+def _dps_cut_signal(holding, insight_year) -> bool:
+    row = _holding_insight(holding, 0.0, insight_year)
+    if row.get("cuts"):
+        return True
+    for alert in holding.get("dividendAlerts") or []:
+        if alert.get("dismissed"):
+            continue
+        if str(alert.get("type") or "") == "dps-change":
+            return True
+    return False
+
+
+def _drawdown_yield_note(holding) -> str:
+    current = db._yield_pct(holding)
+    at_high = _yield_at_52w_high(holding)
+    if current is None or at_high is None:
+        return ""
+    if current <= at_high + 0.05:
+        return ""
+    return (
+        f" TTM yield is {current:.2f}% vs {at_high:.2f}% at the 52-week high price "
+        "(descriptive, not a buy recommendation)."
+    )
+
+
+def drawdown_entry_tasks(holdings, year_value, share_map: dict | None = None) -> list:
+    """Briefing rows for large falls from 52-week high, split by dividend risk."""
+    if not holdings:
+        return []
+    insight_year = year_value if isinstance(year_value, int) else None
+    share_map = share_map or {}
+    candidates = []
+    for holding in holdings:
+        if str(holding.get("status") or "ok") != "ok":
+            continue
+        drop = drawdown_pct(holding)
+        if drop is None or drop < DRAWDOWN_MIN_PCT:
+            continue
+        ticker = holding.get("ticker") or "?"
+        risky = _dps_cut_signal(holding, insight_year)
+        candidates.append(
+            {
+                "ticker": ticker,
+                "drop": drop,
+                "risky": risky,
+                "holding": holding,
+                "share": float(share_map.get(ticker) or 0),
+            }
+        )
+
+    candidates.sort(key=lambda row: row["drop"], reverse=True)
+    tasks = []
+    for row in candidates[:MAX_DRAWDOWN_TASKS]:
+        holding = row["holding"]
+        ticker = row["ticker"]
+        drop = row["drop"]
+        yield_tail = _drawdown_yield_note(holding)
+        if row["risky"]:
+            tasks.append(
+                {
+                    "id": f"drawdown-risk:{ticker}",
+                    "priority": "p1",
+                    "type": "drawdown-dividend-risk",
+                    "ticker": ticker,
+                    "message": (
+                        f"{ticker} is {drop:.1f}% below its 52-week high and shows a "
+                        f"dividend cut or DPS change in your data — review income "
+                        f"safety in Insight before sizing up.{yield_tail}"
+                    ),
+                    "action": "open-insight",
+                    "context": {"drawdownPct": round(drop, 1)},
+                }
+            )
+        else:
+            tasks.append(
+                {
+                    "id": f"drawdown-entry:{ticker}",
+                    "priority": "p2",
+                    "type": "deep-drawdown-stable-dps",
+                    "ticker": ticker,
+                    "message": (
+                        f"{ticker} is {drop:.1f}% below its 52-week high with no "
+                        f"recent dividend cut in stored history — compare yield and "
+                        f"your quantities in Insight (not a buy recommendation)."
+                        f"{yield_tail}"
+                    ),
+                    "action": "open-insight",
+                    "context": {"drawdownPct": round(drop, 1)},
+                }
+            )
     return tasks
 
 

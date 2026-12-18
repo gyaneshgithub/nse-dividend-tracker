@@ -67,6 +67,14 @@ period.
 differ a lot (quantity or CAGR assumptions).  
 **Action:** open Analysis and review scenarios.
 
+**Deep drawdown vs dividend risk** — a holding is at least about 15% below its
+stored 52-week high after a successful refresh.  
+**`deep-drawdown-stable-dps` (P2):** no recent dividend cut or unresolved DPS
+change in your data — review yield (message may compare TTM yield now vs at the
+52W high) and your quantities in Insight.  
+**`drawdown-dividend-risk` (P1):** same price picture plus a cut or DPS change —
+review income safety before adding size. Not a buy or sell recommendation.
+
 ### 2. Reconcile agent
 
 Compares **computed** dividend income for a year (or FY) with **actual** amounts

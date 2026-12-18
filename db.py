@@ -142,6 +142,43 @@ def _normalize_price_history(raw):
     return out
 
 
+def _normalize_pe_history(raw):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw[-PRICE_HISTORY_MAX:]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            pe = float(item.get("pe"))
+        except (TypeError, ValueError):
+            continue
+        if pe <= 0:
+            continue
+        try:
+            forward = float(item["forwardPe"]) if item.get("forwardPe") is not None else None
+        except (TypeError, ValueError):
+            forward = None
+        try:
+            eps = float(item["eps"]) if item.get("eps") is not None else None
+        except (TypeError, ValueError):
+            eps = None
+        try:
+            price = float(item["price"]) if item.get("price") is not None else None
+        except (TypeError, ValueError):
+            price = None
+        out.append(
+            {
+                "at": str(item.get("at") or "")[:40] or None,
+                "pe": round(pe, 2),
+                "forwardPe": round(forward, 2) if forward and forward > 0 else None,
+                "eps": round(eps, 4) if eps and eps > 0 else None,
+                "price": round(price, 4) if price and price > 0 else None,
+            }
+        )
+    return out
+
+
 def _normalize_quarters(raw):
     out = {}
     if isinstance(raw, dict):
@@ -319,6 +356,15 @@ def normalize_holding(raw):
         "price": price,
         "week52High": _optional_positive_float(raw.get("week52High")),
         "week52Low": _optional_positive_float(raw.get("week52Low")),
+        "pe": _optional_positive_float(raw.get("pe")),
+        "forwardPe": _optional_positive_float(raw.get("forwardPe")),
+        "eps": _optional_positive_float(raw.get("eps")),
+        "sector": str(raw.get("sector") or "")[:120] or None,
+        "industry": str(raw.get("industry") or "")[:200] or None,
+        "sectorPe": _optional_positive_float(raw.get("sectorPe")),
+        "sectorBenchmarkIndex": str(raw.get("sectorBenchmarkIndex") or "")[:120] or None,
+        "sectorBenchmarkAsOf": str(raw.get("sectorBenchmarkAsOf") or "")[:40] or None,
+        "peHistory": _normalize_pe_history(raw.get("peHistory")),
         "status": str(raw.get("status") or "ok")[:20],
         "lastError": str(raw.get("lastError") or "")[:500] or None,
         "lastFetched": str(raw.get("lastFetched") or "")[:40] or None,
@@ -345,6 +391,81 @@ def _parse_time(value):
 def _quarter_time(holding, key):
     raw = (holding.get("quarterUpdatedAt") or {}).get(key)
     return _parse_time(raw) if raw else None
+
+
+_UPSTREAM_FIELDS = (
+    "price",
+    "week52High",
+    "week52Low",
+    "pe",
+    "forwardPe",
+    "eps",
+    "sector",
+    "industry",
+    "sectorPe",
+    "sectorBenchmarkIndex",
+    "sectorBenchmarkAsOf",
+    "lastFetched",
+    "status",
+    "lastError",
+)
+
+
+def _fundamentals_backfill_disabled():
+    return os.environ.get("DIVIDEND_DISABLE_FUNDAMENTALS_BACKFILL", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def _backfill_fundamentals_on_refresh(merged, existing):
+    """Fill P/E and sector when a refresh was saved without fundamentals (old server/cache)."""
+    if _fundamentals_backfill_disabled() or merged.get("pe"):
+        return merged
+    new_fetch = _parse_time(merged.get("lastFetched"))
+    if not new_fetch:
+        return merged
+    old_fetch = _parse_time((existing or {}).get("lastFetched"))
+    if new_fetch <= old_fetch:
+        return merged
+    try:
+        import market
+
+        snap = market.get_dividends(merged["ticker"])
+    except Exception:
+        return merged
+    for key in (
+        "pe",
+        "forwardPe",
+        "eps",
+        "sector",
+        "industry",
+        "price",
+        "week52High",
+        "week52Low",
+    ):
+        if snap.get(key) is not None and not merged.get(key):
+            merged[key] = snap[key]
+    return merged
+
+
+def _merge_upstream_fields(existing, incoming, merged):
+    """Keep refresh fields when a quantity edit wins but did not refresh again.
+
+    Only backfill from ``existing`` when its ``lastFetched`` is strictly newer
+    than the incoming write, so an explicit clear on a fresher save still wins.
+    """
+    ex_f = _parse_time(existing.get("lastFetched"))
+    inc_f = _parse_time(incoming.get("lastFetched"))
+    if ex_f <= inc_f:
+        return {}
+    patch = {}
+    for key in _UPSTREAM_FIELDS:
+        if merged.get(key) not in (None, "", 0) or existing.get(key) in (None, "", 0):
+            continue
+        patch[key] = existing[key]
+    return patch
 
 
 def _merge_holding(existing, incoming):
@@ -427,6 +548,13 @@ def _merge_holding(existing, incoming):
         longer = incoming.get("priceHistory") or []
     merged["priceHistory"] = longer
 
+    longer_pe = existing.get("peHistory") or []
+    if len((incoming.get("peHistory") or [])) > len(longer_pe):
+        longer_pe = incoming.get("peHistory") or []
+    merged["peHistory"] = longer_pe
+
+    merged.update(_merge_upstream_fields(existing, incoming, merged))
+
     merged["updatedAt"] = max(
         (holding["updatedAt"] for holding in (existing, incoming) if holding.get("updatedAt")),
         key=_parse_time,
@@ -472,6 +600,31 @@ def _record_price_snapshot(holding):
     if history:
         last = history[-1]
         if last.get("at") == snapshot["at"] and last.get("price") == snapshot["price"]:
+            return history
+    history.append(snapshot)
+    return history[-PRICE_HISTORY_MAX:]
+
+
+def _record_pe_snapshot(holding):
+    """Append trailing P/E when a refresh supplies it."""
+    try:
+        pe = float(holding.get("pe"))
+    except (TypeError, ValueError):
+        return list(holding.get("peHistory") or [])
+    if pe <= 0 or holding.get("status") not in (None, "ok"):
+        return list(holding.get("peHistory") or [])
+    at = holding.get("lastFetched") or datetime.now(timezone.utc).isoformat()
+    snapshot = {
+        "at": at,
+        "pe": round(pe, 2),
+        "forwardPe": _optional_positive_float(holding.get("forwardPe")),
+        "eps": _optional_positive_float(holding.get("eps")),
+        "price": round(float(holding["price"]), 4) if holding.get("price") else None,
+    }
+    history = list(holding.get("peHistory") or [])
+    if history:
+        last = history[-1]
+        if last.get("at") == snapshot["at"] and last.get("pe") == snapshot["pe"]:
             return history
     history.append(snapshot)
     return history[-PRICE_HISTORY_MAX:]
@@ -609,6 +762,18 @@ def _holding_metadata(h):
         "price": float(h["price"]) if h["price"] is not None else 0.0,
         "week52_high": float(h["week52High"]) if h.get("week52High") is not None else 0.0,
         "week52_low": float(h["week52Low"]) if h.get("week52Low") is not None else 0.0,
+        "pe": float(h["pe"]) if h.get("pe") is not None else 0.0,
+        "forward_pe": float(h["forwardPe"]) if h.get("forwardPe") is not None else 0.0,
+        "eps": float(h["eps"]) if h.get("eps") is not None else 0.0,
+        "sector_pe": float(h["sectorPe"]) if h.get("sectorPe") is not None else 0.0,
+        "sector": (h.get("sector") or "")[:120],
+        "industry": (h.get("industry") or "")[:200],
+        "sector_benchmark_index": (h.get("sectorBenchmarkIndex") or "")[:120],
+        "sector_benchmark_as_of": (h.get("sectorBenchmarkAsOf") or "")[:40],
+        "pe_history_json": json.dumps(
+            h.get("peHistory") or [],
+            separators=(",", ":"),
+        ),
         "status": h["status"],
         "last_fetched": h["lastFetched"] or "",
         "last_error": h["lastError"] or "",
@@ -688,7 +853,9 @@ def _write_backup():
 # writes
 # ---------------------------------------------------------------------------
 def _save_holding_locked(raw, write_backup=True, bump_revision=True):
-    holding = normalize_holding(raw)
+    import sector_pe
+
+    holding = normalize_holding(sector_pe.attach_benchmark(dict(raw)))
     holdings, payouts = _get_collections()
     document = _holding_document(holding)
     holdings.upsert(
@@ -746,8 +913,11 @@ def save_holding(raw):
                     dividend_changes,
                     merged.get("dividendAlerts"),
                 )
+        merged = _backfill_fundamentals_on_refresh(merged, existing)
         if merged.get("lastFetched") and merged.get("price"):
             merged["priceHistory"] = _record_price_snapshot(merged)
+        if merged.get("lastFetched") and merged.get("pe"):
+            merged["peHistory"] = _record_pe_snapshot(merged)
         saved = _save_holding_locked(merged)
         if dividend_changes:
             return {**saved, "dividendChanges": dividend_changes}
@@ -819,6 +989,15 @@ def _holding_from_metadata(meta):
         "price": float(meta["price"]) if meta.get("price") else None,
         "week52High": float(meta["week52_high"]) if meta.get("week52_high") else None,
         "week52Low": float(meta["week52_low"]) if meta.get("week52_low") else None,
+        "pe": float(meta["pe"]) if meta.get("pe") else None,
+        "forwardPe": float(meta["forward_pe"]) if meta.get("forward_pe") else None,
+        "eps": float(meta["eps"]) if meta.get("eps") else None,
+        "sector": meta.get("sector") or None,
+        "industry": meta.get("industry") or None,
+        "sectorPe": float(meta["sector_pe"]) if meta.get("sector_pe") else None,
+        "sectorBenchmarkIndex": meta.get("sector_benchmark_index") or None,
+        "sectorBenchmarkAsOf": meta.get("sector_benchmark_as_of") or None,
+        "peHistory": _normalize_pe_history(json.loads(meta.get("pe_history_json") or "[]")),
         "status": meta.get("status") or "ok",
         "lastError": meta.get("last_error") or None,
         "lastFetched": meta.get("last_fetched") or None,
@@ -1451,6 +1630,7 @@ def storage_info():
         holdings, payouts = _get_collections()
         return {
             "backend": "chromadb",
+            "holdingSchema": 2,
             "version": getattr(chromadb, "__version__", "unknown"),
             "path": DB_DIR,
             "revision": _read_revision_locked(),

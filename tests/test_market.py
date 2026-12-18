@@ -32,6 +32,43 @@ def clear_cache():
     market._cache.clear()
 
 
+OVERVIEW_HTML = """
+<html><head><title>Infosys (NSE:INFY)</title></head><body>
+<table><tr><td>PE Ratio</td><td class="x">14.33</td></tr>
+<tr><td>Forward PE</td><td class="x">14.20</td></tr>
+<tr><td>EPS</td><td class="x">76.71</td></tr></table>
+{t:"Sector",v:"Technology",u:"stocks/sector/technology"},{t:"Industry",v:"IT Services"}
+<script>quote:{p:1500,h52:1600,l52:1200},history:[{dt:"2026-05-01",amt:"18.0 INR"}],chartData</script>
+</body></html>
+"""
+
+
+def test_parse_fundamentals_from_overview_table():
+    fund = market.parse_fundamentals(OVERVIEW_HTML)
+    assert fund["pe"] == 14.33
+    assert fund["forwardPe"] == 14.2
+    assert fund["eps"] == 76.71
+    assert fund["sector"] == "Technology"
+    assert fund["industry"] == "IT Services"
+
+
+def test_get_dividends_enriches_pe_from_overview(monkeypatch):
+    calls = []
+
+    def fake_fetch(symbol, page="dividend"):
+        calls.append((symbol, page))
+        if page == "dividend":
+            return HTML
+        return OVERVIEW_HTML
+
+    monkeypatch.setattr(market, "_fetch_html", fake_fetch)
+    monkeypatch.setenv("DIVIDEND_CACHE_TTL", "3600")
+    payload = market.get_dividends("INFY")
+    assert payload["pe"] == 14.33
+    assert payload["sector"] == "Technology"
+    assert ("INFY", "overview") in calls
+
+
 def test_parse_dividends_extracts_company_and_history():
     payload = market.parse_dividends("RELIANCE", HTML)
     assert payload["symbol"] == "RELIANCE"
@@ -57,8 +94,8 @@ def test_get_dividends_caches_and_respects_ttl(monkeypatch):
     calls = []
 
     def fake_fetch(symbol, page="dividend"):
-        calls.append(symbol)
-        return HTML
+        calls.append((symbol, page))
+        return HTML if page == "dividend" else OVERVIEW_HTML
 
     monkeypatch.setattr(market, "_fetch_html", fake_fetch)
     monkeypatch.setenv("DIVIDEND_CACHE_TTL", "3600")
@@ -66,11 +103,16 @@ def test_get_dividends_caches_and_respects_ttl(monkeypatch):
     first = market.get_dividends("reliance")
     second = market.get_dividends("RELIANCE")
     assert first == second
-    assert calls == ["RELIANCE"]
+    assert calls == [("RELIANCE", "dividend"), ("RELIANCE", "overview")]
 
     monkeypatch.setenv("DIVIDEND_CACHE_TTL", "0")
     market.get_dividends("RELIANCE")
-    assert calls == ["RELIANCE", "RELIANCE"]
+    assert calls == [
+        ("RELIANCE", "dividend"),
+        ("RELIANCE", "overview"),
+        ("RELIANCE", "dividend"),
+        ("RELIANCE", "overview"),
+    ]
 
 
 def test_get_dividends_rejects_invalid_symbol():
@@ -111,10 +153,17 @@ def test_get_dividends_tries_dot_slug_when_hyphen_returns_404(monkeypatch):
 
             raise urllib.error.HTTPError("url", 404, "Not Found", None, None)
         if symbol == "NAM.INDIA":
-            return HTML.replace("RELIANCE", "NAM-INDIA").replace("Reliance Industries", "Nippon AMC")
+            html = HTML.replace("RELIANCE", "NAM-INDIA").replace("Reliance Industries", "Nippon AMC")
+            if page == "overview":
+                return OVERVIEW_HTML.replace("Infosys", "Nippon AMC").replace("INFY", "NAM-INDIA")
+            return html
         raise AssertionError(symbol)
 
     monkeypatch.setattr(market, "_fetch_html", fake_fetch)
     payload = market.get_dividends("NAM-INDIA")
     assert payload["symbol"] == "NAM-INDIA"
-    assert calls == [("NAM-INDIA", "dividend"), ("NAM.INDIA", "dividend")]
+    assert calls == [
+        ("NAM-INDIA", "dividend"),
+        ("NAM.INDIA", "dividend"),
+        ("NAM.INDIA", "overview"),
+    ]

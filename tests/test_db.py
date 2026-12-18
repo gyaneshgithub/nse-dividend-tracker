@@ -48,6 +48,37 @@ def test_normalize_holding_keeps_valid_week52_and_drops_junk(db):
     assert junk["week52Low"] is None
 
 
+def test_pe_and_sector_round_trips_through_storage(db):
+    from pathlib import Path
+
+    import sector_pe
+
+    bench = Path(db.DATA_DIR) / "sector_pe_benchmarks.json"
+    bench.parent.mkdir(parents=True, exist_ok=True)
+    bench.write_text(
+        '{"updatedAt":"2026-06-01","sectors":{"Energy":{"pe":13.5,"index":"Nifty Energy"}}}',
+        encoding="utf-8",
+    )
+    sector_pe.reset_cache()
+
+    db.save_holding(
+        holding(
+            pe=20.65,
+            forwardPe=16.38,
+            eps=60.68,
+            sector="Energy",
+            industry="Oil & Gas",
+            lastFetched="2026-06-01T00:00:00+00:00",
+        )
+    )
+    loaded = db.load_holdings()[0]
+    assert loaded["pe"] == 20.65
+    assert loaded["sectorPe"] == 13.5
+    assert loaded["sectorBenchmarkIndex"] == "Nifty Energy"
+    assert len(loaded["peHistory"]) == 1
+    assert loaded["peHistory"][0]["pe"] == 20.65
+
+
 def test_week52_range_round_trips_through_storage(db):
     db.save_holding(holding(week52High=1611.8, week52Low=1152.2))
     loaded = db.load_holdings()[0]
@@ -210,6 +241,62 @@ def test_analysis_fy_filters_apr_to_mar(db):
     assert result["year"] == "2025-26"
     assert result["totalIncome"] == 25.0
     assert result["projections"] is None
+
+
+def test_refresh_backfill_fetches_pe_when_missing(db, monkeypatch):
+    import market
+
+    monkeypatch.delenv("DIVIDEND_DISABLE_FUNDAMENTALS_BACKFILL", raising=False)
+
+    def fake_get_dividends(symbol):
+        return {
+            "symbol": symbol,
+            "pe": 18.5,
+            "sector": "Technology",
+            "dividends": [{"date": "2026-05-01", "amount": 2.0}],
+            "price": 100,
+        }
+
+    monkeypatch.setattr(market, "get_dividends", fake_get_dividends)
+    db.save_holding(
+        holding(
+            status="ok",
+            lastFetched="2026-03-01T12:00:00+00:00",
+            updatedAt="2026-03-01T12:00:00+00:00",
+        )
+    )
+    saved = db.save_holding(
+        holding(
+            status="ok",
+            lastFetched="2026-03-02T12:00:00+00:00",
+            updatedAt="2026-03-02T12:00:00+00:00",
+            pe=None,
+        )
+    )
+    assert saved["pe"] == 18.5
+    assert saved["sector"] == "Technology"
+
+
+def test_merge_keeps_pe_when_quantity_edit_is_newer(db):
+    refreshed = holding(
+        status="ok",
+        lastFetched="2026-03-01T12:00:00+00:00",
+        pe=20.5,
+        sector="Technology",
+        updatedAt="2026-03-01T12:00:00+00:00",
+    )
+    edited = holding(
+        quarters={"2026-Q1": 50},
+        quarterUpdatedAt={"2026-Q1": "2026-03-02T08:00:00+00:00"},
+        updatedAt="2026-03-02T08:00:00+00:00",
+        pe=None,
+        sector=None,
+    )
+    db.save_holding(refreshed)
+    saved = db.save_holding(edited)
+    assert saved["pe"] == 20.5
+    assert saved["sector"] == "Technology"
+    assert saved["quarters"]["2026-Q1"] == 50
 
 
 def test_price_history_grows_on_refresh(db):

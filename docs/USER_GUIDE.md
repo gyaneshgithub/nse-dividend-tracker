@@ -127,13 +127,19 @@ A **calendar year** shows the editable quarter columns:
 | **DPS YoY** | Change in total dividend per share versus the previous year. Shows `—` when either year has no payout. |
 | **DPS CAGR** | Compound annual growth of dividend per share over up to the last five years. |
 | **Yield (TTM)** | Trailing 12-month dividend per share ÷ current price. |
-| **From 52W high** | How far the current price is below its 52-week high. `0.0%` means it is at the high; `—` means the high has not been fetched yet. |
+| **P/E** | Trailing price/earnings from the last successful refresh (stockanalysis.com). |
+| **vs sector** | Percent difference vs the sector P/E in `data/sector_pe_benchmarks.json` (you update that file manually from NSE factsheets). Negative means lower P/E than the benchmark. |
+| **Valuation** | Descriptive labels only: below/above **sector P/E** and, after five refresh snapshots, below/above **your own median** P/E. Not fair value or buy advice. |
+| **Value** | **Value** (green) = at least ~15% below the stored 52-week high with no recent dividend cut in your data — same idea as Briefing `deep-drawdown-stable-dps`. **Check** (red) = large drawdown plus a cut or DPS change. Also shown as a badge beside the ticker. Descriptive only, not a buy rating. |
+| **From 52W high** | How far the current price is below its 52-week high. `0.0%` means it is at the high; `—` means the high has not been fetched yet. Hover for **TTM yield now vs at the 52W high price** when the price has fallen and dividends are unchanged. |
 
 The **Worst 52W drop** card above the table shows the holding with the largest
-drop from its 52-week high. Click the card to sort the table by that column
-(largest drop first); click the column heading again to reverse. Unknown highs
-always sort last. The high and low come embedded in the same stockanalysis.com
-fetch as the price, so refreshing a stock updates both.
+drop from its 52-week high. When yield rose because the price fell, the subtitle
+also compares TTM yield today with yield at the 52-week high. Click the card to
+sort the table by that column (largest drop first); click the column heading
+again to reverse. Unknown highs always sort last. The high and low come embedded
+in the same stockanalysis.com fetch as the price, so refreshing a stock updates
+both.
 
 The high is reported by the source and is not adjusted for every corporate
 action. A demerger can therefore look like a large drop even though you did not
@@ -161,8 +167,16 @@ while the *Growth* projection caps CAGR at ±15% (see
 ## Sort the table
 
 Click any column heading to sort; click again to reverse. Stock, income, total
-dividend, yield, 52-week drawdown, and quarter quantities are sortable. Unknown
-yields and unknown 52-week highs always sort last.
+dividend, yield, P/E, vs sector, 52-week drawdown, and quarter quantities are
+sortable. Unknown yields, P/E, and 52-week highs always sort last.
+
+### Sector P/E benchmarks (manual)
+
+Sector comparison uses **`data/sector_pe_benchmarks.json`** in the project folder.
+Edit that file when you refresh NSE sector index P/E from factsheets — the app
+does **not** download sector multiples automatically. After you save the JSON,
+refresh each stock (or restart) so holdings pick up the new benchmark on the
+next save. The line under the table shows the file’s `updatedAt` date.
 
 ## Refresh data
 
@@ -172,7 +186,8 @@ yields and unknown 52-week highs always sort last.
 
 Upstream responses are cached for six hours by default. Change
 `DIVIDEND_CACHE_TTL` in `.env` if you need fresher data. Refreshing updates
-names, prices, and dividend history; it does not overwrite your quantities.
+names, prices, trailing P/E (when available), sector/industry tags, and dividend
+history; it does not overwrite your quantities.
 When history changes (a new payout row or a revised amount per share), the save
 response records **`dividendAlerts`** on the holding and shows a short message
 on the dashboard. Open **📋 Briefing** for follow-up tasks (confirm the quarter
@@ -209,6 +224,11 @@ stays hidden and the rest of the tracker keeps working.
 ## Bulk import
 
 Click **📥 Import** to load quarterly quantities from a spreadsheet.
+
+Use **⬇ Excel** beside the year filter to download the main holdings table as a
+CSV file (opens in Excel or Google Sheets). The export uses the selected year
+and current sort order, including quarters, income, P/E, valuation, and Value
+signals when those columns are visible.
 
 Use **⬇ Template CSV** in the import dialog to download a starter file for
 Excel or Google Sheets, or **Load example** to fill the paste box with sample
@@ -289,8 +309,11 @@ payouts.
 
 Briefing also shows a **12-month cashflow outlook** (base / conservative /
 growth). Task types (`reconcile-gap`, `new-payout`, `income-attribution`,
-`cashflow-stress`, `dividend-compounder`, and others) are described in
-**[Portfolio agents](PORTFOLIO_AGENTS.md)**. **Compounder** tasks flag names with
+`cashflow-stress`, `dividend-compounder`, `deep-drawdown-stable-dps`,
+`drawdown-dividend-risk`, and others) are described in
+**[Portfolio agents](PORTFOLIO_AGENTS.md)**. **Drawdown** tasks (about 15% or
+more below the stored 52-week high) separate steady DPS history from names that
+also show a cut or DPS change in your data. **Compounder** tasks flag names with
 a long payout streak and rising DPS in your data so you can review them in
 Insight — they do not recommend buying or selling.
 
@@ -306,7 +329,7 @@ Choose a year (or **All years**) and move between four tabs:
 | --- | --- |
 | **Overview** | Overall 0–100 score, confidence, component bars, and plain-language strengths, risks and watchlist. |
 | **Income** | Total income, payouts, average yield, projected next year income, income by year, and a concentration donut. |
-| **Holdings** | Per-stock income share, score, stability, dividend CAGR, payment streak, a five-year trend, and flags such as `cut`. |
+| **Holdings** | Per-stock income share, score, stability, dividend CAGR, payment streak, a five-year trend, P/E and valuation columns (same as the main table), Value / 52W drawdown, and flags such as `cut`. |
 | **Method** | Weights, formula notes, inputs, deferred signals, and the disclaimer. |
 
 The overall score blends the components below, renormalised over whichever ones

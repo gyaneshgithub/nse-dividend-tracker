@@ -1,0 +1,30 @@
+{
+  "updatedAt": "2026-11-30",
+  "sourceNote": "Manually maintained sector P/E benchmarks (typically from NSE sector index factsheets). Edit this file when you refresh benchmarks; the app does not fetch sector P/E from the network.",
+  "sectors": {
+    "Energy": { "pe": 13.5, "index": "Nifty Energy" },
+    "Technology": { "pe": 20.4, "index": "Nifty IT" },
+    "Information Technology": { "pe": 20.4, "index": "Nifty IT" },
+    "Consumer Staples": { "pe": 34.9, "index": "Nifty FMCG" },
+    "Financial Services": { "pe": 17.1, "index": "Nifty Financial Services" },
+    "Healthcare": { "pe": 41.9, "index": "Nifty Healthcare" },
+    "Consumer Discretionary": { "pe": 40.2, "index": "Nifty India Consumption" },
+    "Industrials": { "pe": 21.8, "index": "Nifty Infra (approx.)" },
+    "Basic Materials": { "pe": 14.2, "index": "Nifty Metal" },
+    "Real Estate": { "pe": 41.4, "index": "Nifty Realty" },
+    "Communication Services": { "pe": 38.7, "index": "Nifty Media (approx.)" },
+    "Utilities": { "pe": 13.5, "index": "Nifty Energy (approx.)" }
+  },
+  "aliases": {
+    "Information Technology": "Technology",
+    "IT": "Technology",
+    "FMCG": "Consumer Staples",
+    "Consumer Defensive": "Consumer Staples",
+    "Consumer Cyclical": "Consumer Discretionary",
+    "Materials": "Basic Materials",
+    "Metals": "Basic Materials",
+    "Pharma": "Healthcare",
+    "Realty": "Real Estate",
+    "Telecommunication": "Communication Services"
+  }
+}

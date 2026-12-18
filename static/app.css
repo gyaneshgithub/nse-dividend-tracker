@@ -46,6 +46,20 @@ button.danger-solid:disabled { opacity: 0.4; cursor: default; }
 .drawdown-cell { color: #ff9f0a; }
 .drawdown-cell.deep { color: #ff6961; font-weight: 600; }
 .drawdown-cell.flat { color: #8e8e93; }
+
+.value-signals-legend { color: #8e8e93; font-size: 12px; margin: 0 2px 8px; line-height: 1.4; }
+.signal-badge { display: inline-block; border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.35px; vertical-align: middle; }
+.signal-badge.value { background: rgba(48, 209, 88, 0.18); color: #30d158; border: 1px solid rgba(48, 209, 88, 0.45); }
+.signal-badge.caution { background: rgba(255, 105, 97, 0.14); color: #ff6961; border: 1px solid rgba(255, 105, 97, 0.42); }
+.signal-badge.neutral { background: rgba(142, 142, 147, 0.2); color: #d1d1d6; border: 1px solid rgba(142, 142, 147, 0.45); }
+.pe-cell { color: #64d2ff; font-weight: 600; }
+.pe-discount { color: #30d158; font-weight: 600; }
+.pe-premium { color: #ff6961; font-weight: 600; }
+.pe-benchmark-legend { color: #8e8e93; font-size: 12px; margin: 0 2px 8px; line-height: 1.4; }
+.signal-inline { flex: 0 0 auto; }
+.value-signal-cell { white-space: nowrap; }
+tbody tr[data-value-signal="value"] { box-shadow: inset 3px 0 0 #30d158; }
+tbody tr[data-value-signal="caution"] { box-shadow: inset 3px 0 0 #ff6961; }
 .stat-card .delta { display: inline-block; margin-top: 6px; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 2px 8px; background: #3a3a3c; color: #8e8e93; max-width: 100%; line-height: 1.35; white-space: normal; }
 .stat-card .delta.up { color: #30d158; background: rgba(48, 209, 88, 0.14); }
 .stat-card .delta.down { color: #ff6961; background: rgba(255, 105, 97, 0.14); }
@@ -285,6 +299,8 @@ button.secondary:hover { background: #48484a; }
 .insight-legend .row { display: flex; align-items: center; gap: 8px; }
 .insight-legend .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
 .insight-legend .val { margin-left: auto; color: #8e8e93; font-variant-numeric: tabular-nums; }
+.table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 10px 0 6px; }
+.table-toolbar-hint { color: #8e8e93; font-size: 12px; }
 .insight-table-wrap { max-height: 46vh; overflow: auto; border: 1px solid #3a3a3c; border-radius: 12px; }
 .insight-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .insight-table th { text-align: left; color: #8e8e93; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; padding: 9px 8px; border-bottom: 1px solid #3a3a3c; position: sticky; top: 0; background: #2c2c2e; z-index: 1; }

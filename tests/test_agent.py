@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import agent
 import coach
 import forecast
@@ -50,6 +52,34 @@ def test_import_plan_update_mode(db):
     by = {r["ticker"]: r for r in plan["rows"]}
     assert by["ITC"]["action"] == "update"
     assert by["INFY"]["action"] == "add"
+
+
+def test_holdings_table_csv_matches_calendar_view(db):
+    db.save_holding(
+        {
+            "ticker": "ITC",
+            "name": "ITC Ltd",
+            "shares": 10,
+            "quarters": {"2026-Q1": 10, "2026-Q2": 10},
+            "dividends": [
+                {"date": "2026-02-01", "amount": 2.0},
+                {"date": "2026-05-01", "amount": 2.5},
+            ],
+            "price": 100,
+            "pe": 20.5,
+            "sectorPe": 34.9,
+            "sector": "Consumer Staples",
+            "week52High": 120,
+            "status": "ok",
+            "updatedAt": "2026-01-01T00:00:00+00:00",
+        }
+    )
+    csv_text = agent.holdings_table_csv(2026)
+    assert "Q1_qty" in csv_text
+    assert "annual_income_inr" in csv_text
+    assert "trailing_pe" in csv_text
+    assert "ITC" in csv_text
+    assert "20.5" in csv_text
 
 
 def test_export_csv_includes_reconcile(db):
@@ -252,3 +282,53 @@ def test_save_holding_records_dividend_alerts_and_coach_task(db):
     assert any(a.get("type") == "new-payout" for a in holding.get("dividendAlerts") or [])
     tasks = coach.build("2026")["tasks"]
     assert any(t.get("type") == "new-payout" and t.get("ticker") == "INFY" for t in tasks)
+
+
+def _deep_holding(ticker, price, high, dividends):
+    return {
+        "ticker": ticker,
+        "name": ticker,
+        "shares": 10,
+        "quarters": {"2026-Q1": 10},
+        "dividends": dividends,
+        "price": price,
+        "week52High": high,
+        "week52Low": price * 0.7,
+        "status": "ok",
+        "lastFetched": datetime.now(timezone.utc).isoformat(),
+        "updatedAt": "2026-06-01T00:00:00+00:00",
+    }
+
+
+def test_drawdown_entry_stable_dps(db):
+    stable_divs = [{"date": f"{year}-05-01", "amount": 10.0} for year in range(2022, 2027)]
+    db.save_holding(_deep_holding("STABLE", 800, 1000, stable_divs))
+    tasks = agent.drawdown_entry_tasks(db.load_holdings(), 2026, {})
+    types = [t for t in tasks if t["ticker"] == "STABLE"]
+    assert len(types) == 1
+    assert types[0]["type"] == "deep-drawdown-stable-dps"
+    assert types[0]["priority"] == "p2"
+    assert "20.0%" in types[0]["message"]
+
+
+def test_drawdown_entry_with_cut_is_p1(db):
+    divs = [
+        {"date": "2022-05-01", "amount": 10.0},
+        {"date": "2023-05-01", "amount": 10.0},
+        {"date": "2024-05-01", "amount": 10.0},
+        {"date": "2025-05-01", "amount": 4.0},
+        {"date": "2026-05-01", "amount": 4.0},
+    ]
+    db.save_holding(_deep_holding("RISKY", 800, 1000, divs))
+    tasks = agent.drawdown_entry_tasks(db.load_holdings(), 2026, {})
+    match = [t for t in tasks if t["ticker"] == "RISKY"]
+    assert len(match) == 1
+    assert match[0]["type"] == "drawdown-dividend-risk"
+    assert match[0]["priority"] == "p1"
+
+
+def test_coach_includes_drawdown_tasks(db):
+    db.save_holding(_deep_holding("STABLE", 800, 1000, [{"date": f"{y}-05-01", "amount": 8.0} for y in range(2022, 2027)]))
+    data = coach.build("2026")
+    assert data["ruleset"]["version"] == 8
+    assert any(t.get("type") == "deep-drawdown-stable-dps" for t in data["tasks"])

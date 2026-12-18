@@ -14,6 +14,25 @@ from .common import storage_error
 bp = Blueprint("agent", __name__)
 
 
+@bp.get("/api/export/holdings")
+def api_export_holdings():
+    """Download the main holdings table as CSV (Excel-compatible)."""
+    year = request.args.get("year", "all")
+    sort_key = request.args.get("sort") or None
+    sort_dir = request.args.get("dir", "asc")
+    try:
+        body = agent.holdings_table_csv(year, sort_key=sort_key, sort_dir=sort_dir)
+        label = agent.period_storage_key(year) or str(year).replace(":", "-")
+        filename = f"dividend-tracker-holdings-{label}.csv"
+        return Response(
+            body,
+            mimetype="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except Exception as exc:
+        return storage_error(exc)
+
+
 @bp.get("/api/export")
 def api_export():
     year = request.args.get("year", "all")

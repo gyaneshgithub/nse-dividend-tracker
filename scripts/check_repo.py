@@ -29,7 +29,7 @@ FORBIDDEN_PREFIXES = (
     "data/",
 )
 FORBIDDEN_SUFFIXES = (".sqlite3", ".sqlite3-shm", ".sqlite3-wal", ".log", ".pid")
-ALLOWED_DATA_FILES = {"data/.gitkeep"}
+ALLOWED_DATA_FILES = {"data/.gitkeep", "data/sector_pe_benchmarks.json"}
 REQUIRED_FILES = {
     "README.md",
     "LICENSE",

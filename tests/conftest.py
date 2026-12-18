@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 os.environ.setdefault("DIVIDEND_CACHE_TTL", "0")
+os.environ.setdefault("DIVIDEND_DISABLE_FUNDAMENTALS_BACKFILL", "1")
 
 
 @pytest.fixture
